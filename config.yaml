@@ -1,0 +1,79 @@
+# 数据库配置
+db:
+  host: "127.0.0.1"
+  port: 3306
+  user: "root"
+  password: "password"
+  database: "order_db"
+  charset: "utf8mb4"
+
+# 监控全局设置
+monitor:
+  interval_seconds: 60       # 轮询间隔（秒）
+  dedup_file: "processed_orders.json"  # 已处理订单防重存储文件
+
+# 场景配置（可按需添加多个场景）
+scenarios:
+  # 场景1：支付超时报警提醒（发送飞书群提醒）
+  - name: "timeout_unpaid_warning"
+    description: "监控超过30分钟未支付的订单并发送飞书提醒"
+    enabled: true
+    sql: >
+      SELECT order_sn, user_id, total_amount, status, create_time
+      FROM orders
+      WHERE status = 'UNPAID'
+        AND create_time < NOW() - INTERVAL 30 MINUTE
+        AND create_time >= NOW() - INTERVAL 1 DAY
+    actions:
+      - type: "feishu"
+        webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_WEBHOOK_TOKEN"
+        msg_type: "interactive"  # 可选 interactive (卡片) 或 text
+        title: "⚠️ 订单超时未支付提醒"
+        template: |
+          订单编号: {order_sn}
+          用户ID: {user_id}
+          金额: ¥{total_amount}
+          创建时间: {create_time}
+
+  # 场景2：退款待审核处理（调用外部 API 自动触发审批或打标签）
+  - name: "refund_pending_action"
+    description: "监控待审核的退款订单并调用第三方API处理"
+    enabled: true
+    sql: >
+      SELECT order_sn, user_id, refund_amount, status
+      FROM orders
+      WHERE status = 'REFUND_PENDING'
+    actions:
+      - type: "api"
+        url: "https://api.yourdomain.com/v1/orders/refund/audit-notify"
+        method: "POST"
+        headers:
+          Content-Type: "application/json"
+          Authorization: "Bearer YOUR_SECRET_TOKEN"
+        body_template: |
+          {
+            "orderSn": "{order_sn}",
+            "userId": "{user_id}",
+            "amount": {refund_amount},
+            "status": "{status}"
+          }
+
+  # 场景3：大额订单推送通知（组合操作：调用API + 发送飞书）
+  - name: "high_value_order_alert"
+    description: "发现大于10000元的支付成功订单"
+    enabled: true
+    sql: >
+      SELECT order_sn, user_id, total_amount, pay_time
+      FROM orders
+      WHERE status = 'PAID' AND total_amount >= 10000
+    actions:
+      - type: "feishu"
+        webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_WEBHOOK_TOKEN"
+        title: "🎉 新大额订单产生！"
+        template: "单号：{order_sn}\n金额：¥{total_amount}\n支付时间：{pay_time}"
+      - type: "api"
+        url: "https://api.yourdomain.com/v1/big-order/log"
+        method: "POST"
+        headers:
+          Content-Type: "application/json"
+        body_template: '{"order_sn": "{order_sn}", "amount": {total_amount}}'

@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>订单异常与状态监控平台</title>
+  <!-- 引入 CDN libraries -->
+  <link rel="stylesheet" href="https://unpkg.com/element-plus@2.4.4/dist/index.css" />
+  <script src="https://unpkg.com/vue@3.3.4/dist/vue.global.prod.js"></script>
+  <script src="https://unpkg.com/element-plus@2.4.4/dist/index.full.min.js"></script>
+  <script src="https://unpkg.com/axios@1.6.2/dist/axios.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .sql-code { font-family: "Courier New", Courier, monospace; font-size: 13px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div id="app" class="min-h-screen flex flex-col">
+    <!-- 顶部 Header -->
+    <header class="bg-indigo-700 text-white shadow-md px-6 py-4 flex justify-between items-center">
+      <div class="flex items-center space-x-3">
+        <svg class="w-8 h-8 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+        </svg>
+        <span class="text-xl font-bold tracking-wide">MySQL 订单异常与状态监控系统</span>
+      </div>
+      <div class="flex items-center space-x-3">
+        <el-button type="info" plain size="small" @click="openShopModal">
+          👤 店铺-责任人/飞书映射
+        </el-button>
+        <el-button type="warning" plain size="small" @click="openConfigModal">
+          ⚙️ 数据库与全局配置
+        </el-button>
+        <el-button type="success" size="small" :loading="runningAll" @click="handleRunAll">
+          ⚡ 立即扫描全部生效场景
+        </el-button>
+      </div>
+    </header>
+
+    <!-- 主体区域 -->
+    <div class="flex-1 max-w-7xl w-full mx-auto p-6 flex flex-col space-y-6">
+      
+      <!-- 统计卡片 -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-indigo-500">
+          <div>
+            <div class="text-xs text-gray-500 font-semibold uppercase">已配置场景数</div>
+            <div class="text-2xl font-bold text-gray-800 mt-1">{{ scenarios.length }}</div>
+          </div>
+          <div class="p-3 bg-indigo-50 text-indigo-600 rounded-full">📋</div>
+        </div>
+        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-green-500">
+          <div>
+            <div class="text-xs text-gray-500 font-semibold uppercase">绑定店铺责任人</div>
+            <div class="text-2xl font-bold text-green-600 mt-1">{{ shopMappings.length }}</div>
+          </div>
+          <div class="p-3 bg-green-50 text-green-600 rounded-full">👤</div>
+        </div>
+        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-amber-500">
+          <div>
+            <div class="text-xs text-gray-500 font-semibold uppercase">已防重已处理单量</div>
+            <div class="text-2xl font-bold text-amber-600 mt-1">{{ dedupCount }}</div>
+          </div>
+          <div class="p-3 bg-amber-50 text-amber-600 rounded-full">🛡️</div>
+        </div>
+        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-blue-500">
+          <div>
+            <div class="text-xs text-gray-500 font-semibold uppercase">数据库主机</div>
+            <div class="text-lg font-bold text-blue-600 mt-1 truncate max-w-[150px]">{{ mysqlConfig.host }}:{{ mysqlConfig.port }}</div>
+          </div>
+          <div class="p-3 bg-blue-50 text-blue-600 rounded-full">🗄️</div>
+        </div>
+      </div>
+
+      <!-- 选项卡标签 -->
+      <div class="bg-white rounded-lg shadow">
+        <el-tabs v-model="activeTab" class="px-6 pt-2">
+          
+          <!-- Tab 1: 监控场景列表 -->
+          <el-tab-pane label="🔍 监控场景管理" name="scenarios">
+            <div class="py-4 flex justify-between items-center">
+              <span class="text-gray-600 text-sm">管理并扩充需要轮询查询的特定订单 SQL 过滤规则及后续触发动作。在模板中使用 <code class="bg-gray-100 text-indigo-700 px-1 font-mono">{责任人}</code> 可自动替换为对应店铺负责人并艾特。</span>
+              <el-button type="primary" icon="Plus" @click="openScenarioModal(null)">
+                新增监控场景
+              </el-button>
+            </div>
+
+            <el-table :data="scenarios" v-loading="loadingScenarios" border stripe class="w-full">
+              <el-table-column prop="id" label="ID" width="70" align="center"></el-table-column>
+              <el-table-column prop="name" label="场景名称" width="180" font-bold>
+                <template #default="scope">
+                  <span class="font-semibold text-indigo-900">{{ scope.row.name }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="description" label="场景描述" min-width="160"></el-table-column>
+              <el-table-column label="标识主键列" width="100" prop="order_key_field" align="center"></el-table-column>
+              <el-table-column label="推送模式" width="140" align="center">
+                <template #default="scope">
+                  <el-tag :type="scope.row.send_mode === 'single' ? 'info' : 'success'" size="small">
+                    {{ scope.row.send_mode === 'single' ? '🔔 单条逐笔' : '📊 Excel批量汇总' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="动作 (Actions)" min-width="200">
+                <template #default="scope">
+                  <div class="flex flex-wrap gap-1">
+                    <el-tag v-for="(act, idx) in scope.row.actions" :key="idx" :type="act.type === 'feishu' ? 'success' : 'warning'" size="small">
+                      {{ act.type === 'feishu' ? '飞书提醒' : '调用API' }}: {{ act.title || act.url || '默认' }}
+                    </el-tag>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column label="启用状态" width="100" align="center">
+                <template #default="scope">
+                  <el-switch v-model="scope.row.enabled" :active-value="1" :inactive-value="0" @change="toggleScenario(scope.row)"></el-switch>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="230" align="center">
+                <template #default="scope">
+                  <el-button size="small" type="primary" link @click="runSingleScenario(scope.row)">试运行</el-button>
+                  <el-button size="small" type="primary" link @click="openScenarioModal(scope.row)">编辑</el-button>
+                  <el-button size="small" type="danger" link @click="deleteScenario(scope.row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <!-- Tab 2: 店铺责任人映射管理 -->
+          <el-tab-pane label="👥 店铺-责任人映射" name="shops">
+            <div class="py-4 flex justify-between items-center">
+              <span class="text-gray-600 text-sm">设置店铺名称与运营责任人飞书 ID 的绑定关系，系统告警时将自动针对不同店铺精准艾特对应的人。</span>
+              <el-button type="success" size="small" icon="Plus" @click="openShopEditModal(null)">添加店铺责任人绑定</el-button>
+            </div>
+            <el-table :data="shopMappings" border stripe class="w-full">
+              <el-table-column prop="id" label="ID" width="70" align="center"></el-table-column>
+              <el-table-column prop="shop_name" label="店铺名称 (MySQL中shopName)" min-width="180">
+                <template #default="s">
+                  <span class="font-bold text-indigo-700">{{ s.row.shop_name }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="user_name" label="运营责任人姓名" width="150" align="center"></el-table-column>
+              <el-table-column prop="feishu_user_id" label="飞书 User ID / Open ID" min-width="200"></el-table-column>
+              <el-table-column prop="id_type" label="标识类型" width="120" align="center">
+                <template #default="s">
+                  <el-tag size="small">{{ s.row.id_type }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="150" align="center">
+                <template #default="s">
+                  <el-button size="small" type="primary" link @click="openShopEditModal(s.row)">编辑</el-button>
+                  <el-button size="small" type="danger" link @click="deleteShopMapping(s.row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <!-- Tab 3: 触发与运行日志 -->
+          <el-tab-pane label="📜 运行与触发日志" name="logs">
+            <div class="py-4 flex justify-between items-center">
+              <span class="text-gray-600 text-sm">显示系统监控触发订单并执行 Action 的明细审计日志。</span>
+              <el-button type="info" plain size="small" @click="fetchLogs">刷新日志</el-button>
+            </div>
+            <el-table :data="logs" border stripe class="w-full" max-height="500">
+              <el-table-column prop="executed_at" label="触发时间" width="170" align="center"></el-table-column>
+              <el-table-column prop="scenario_name" label="触发展景" width="180"></el-table-column>
+              <el-table-column prop="order_key" label="订单标识Key" width="180" align="center"></el-table-column>
+              <el-table-column prop="action_type" label="Action类型" width="110" align="center">
+                <template #default="s">
+                  <el-tag :type="s.row.action_type === 'feishu' ? 'success' : 'warning'" size="small">{{ s.row.action_type }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="status" label="状态" width="100" align="center">
+                <template #default="s">
+                  <el-tag :type="s.row.status === 'SUCCESS' ? 'success' : 'danger'" size="small">{{ s.row.status }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="detail" label="执行结果详情" min-width="250"></el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <!-- Tab 4: 防重记录库 -->
+          <el-tab-pane label="🛡️ 防重订单记录" name="dedup">
+            <div class="py-4 flex flex-wrap justify-between items-center gap-2">
+              <div class="flex items-center space-x-2">
+                <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
+                  <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+                </el-select>
+                <el-input v-model="dedupSearchKey" placeholder="搜索订单单号..." size="small" clearable class="w-48"></el-input>
+                <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
+              </div>
+              <div class="space-x-2">
+                <el-button type="info" size="small" plain @click="fetchDedup">刷新记录</el-button>
+                <el-button type="danger" size="small" plain @click="clearDedup">清空全部防重记录</el-button>
+              </div>
+            </div>
+
+            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500">
+              <el-table-column label="场景名称" width="220">
+                <template #default="scope">
+                  <span class="font-semibold text-gray-700">{{ scope.row.scenario_name }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="订单标识 (单号)" min-width="250">
+                <template #default="scope">
+                  <code class="bg-gray-100 px-2 py-1 rounded text-blue-700 font-mono text-xs">{{ scope.row.order_key }}</code>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="120" align="center">
+                <template #default="scope">
+                  <el-button size="small" type="danger" link @click="removeSingleDedup(scope.row)">删除防重记录</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+        </el-tabs>
+      </div>
+
+    </div>
+
+    <!-- 店铺责任人绑定 Modal -->
+    <el-dialog v-model="shopModalVisible" :title="shopEditForm.id ? '编辑店铺责任人' : '添加店铺责任人绑定'" width="550px">
+      <el-form :model="shopEditForm" label-width="140px">
+        <el-form-item label="店铺名称 (ShopName)" required>
+          <el-input v-model="shopEditForm.shop_name" placeholder="必须与 MySQL 中 moh.shopName 一致"></el-input>
+        </el-form-item>
+        <el-form-item label="责任人姓名" required>
+          <el-input v-model="shopEditForm.user_name" placeholder="例：张三"></el-input>
+        </el-form-item>
+        <el-form-item label="飞书 User ID/Open ID" required>
+          <el-input v-model="shopEditForm.feishu_user_id" placeholder="例：ou_123456789abc (填 all 则艾特所有人)"></el-input>
+        </el-form-item>
+        <el-form-item label="ID 类型">
+          <el-select v-model="shopEditForm.id_type" class="w-full">
+            <el-option label="open_id (飞书推荐)" value="open_id"></el-option>
+            <el-option label="user_id (企业内部ID)" value="user_id"></el-option>
+            <el-option label="union_id" value="union_id"></el-option>
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="shopModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveShopMapping">保存映射关系</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 场景新建/编辑对话框 -->
+    <el-dialog v-model="scenarioModalVisible" :title="editForm.id ? '编辑监控场景' : '新增监控场景'" width="750px">
+      <el-form :model="editForm" label-width="110px">
+        <el-form-item label="场景名称" required>
+          <el-input v-model="editForm.name" placeholder="例：撤销退款申请监控"></el-input>
+        </el-form-item>
+        <el-form-item label="场景描述">
+          <el-input v-model="editForm.description" placeholder="说明该监控场景的业务目的"></el-input>
+        </el-form-item>
+        <el-form-item label="订单主键字段" required>
+          <el-input v-model="editForm.order_key_field" placeholder="对应SQL查询结果中作为订单唯一标识的列名，如：订单号"></el-input>
+        </el-form-item>
+        
+        <el-form-item label="推送通知模式" required>
+          <el-radio-group v-model="editForm.send_mode">
+            <el-radio label="batch">📊 批量 Excel 汇总 (导出 Excel 报表+聚合卡片，推荐，防止刷屏)</el-radio>
+            <el-radio label="single">🔔 单条逐笔推送 (每笔异常订单发送单独提醒)</el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="监控 SQL 语句" required>
+          <el-input type="textarea" :rows="8" v-model="editForm.sql_text" class="sql-code" placeholder="输入标准的 MySQL 查询语句"></el-input>
+          <div class="mt-2 flex space-x-2">
+            <el-button type="info" size="small" @click="testSQL" :loading="testingSQL">🛠️ 在线测试 SQL</el-button>
+          </div>
+        </item>
+
+        <!-- SQL 预览结果展示 -->
+        <div v-if="sqlTestResult" class="mb-4 bg-gray-900 text-green-400 p-3 rounded text-xs font-mono max-h-48 overflow-y-auto">
+          <div v-if="sqlTestResult.success">
+            ✅ SQL 校验通过！成功查出 {{ sqlTestResult.total }} 条结果（展示前 5 条样本）：
+            <pre class="mt-2 text-gray-200">{{ JSON.stringify(sqlTestResult.rows.slice(0, 5), null, 2) }}</pre>
+          </div>
+          <div v-else class="text-red-400">
+            ❌ SQL 报错: {{ sqlTestResult.message }}
+          </div>
+        </div>
+
+        <el-divider content-position="left">绑定触发动作 (Actions)</el-divider>
+        <div v-for="(act, idx) in editForm.actions" :key="idx" class="bg-gray-50 p-4 border rounded-md mb-3 relative">
+          <el-button type="danger" circle size="small" class="absolute top-2 right-2" @click="removeAction(idx)">✕</el-button>
+          <div class="grid grid-cols-2 gap-3 mb-2">
+            <div>
+              <label class="text-xs font-semibold text-gray-600 block mb-1">Action 类型</label>
+              <el-select v-model="act.type" size="small" class="w-full">
+                <el-option label="发送飞书提醒 (feishu)" value="feishu"></el-option>
+                <el-option label="调用第三方 API (api)" value="api"></el-option>
+              </el-select>
+            </div>
+            <div v-if="act.type === 'feishu'">
+              <label class="text-xs font-semibold text-gray-600 block mb-1">飞书标题</label>
+              <el-input v-model="act.title" size="small" placeholder="例：⚠️ 平台退款未出库告警"></el-input>
+            </div>
+            <div v-if="act.type === 'api'">
+              <label class="text-xs font-semibold text-gray-600 block mb-1">HTTP Method</label>
+              <el-select v-model="act.method" size="small" class="w-full">
+                <el-option label="POST" value="POST"></el-option>
+                <el-option label="GET" value="GET"></el-option>
+              </el-select>
+            </div>
+          </div>
+
+          <!-- 飞书专属设置 -->
+          <div v-if="act.type === 'feishu'" class="space-y-2">
+            <div>
+              <label class="text-xs font-semibold text-gray-600 block mb-1">飞书 Webhook URL</label>
+              <el-input v-model="act.webhook_url" size="small" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-600 block mb-1">消息格式模板 (可用变量: {订单号} {店铺名称} {责任人})</label>
+              <el-input type="textarea" :rows="3" v-model="act.template" size="small" placeholder="订单号: {订单号}\n店铺名: {店铺名称}\n责任人: <at user_id='{feishu_user_id}'>{责任人}</at>"></el-input>
+            </div>
+          </div>
+
+          <!-- API 专属设置 -->
+          <div v-if="act.type === 'api'" class="space-y-2">
+            <div class="flex items-center space-x-2 mb-2 bg-blue-50 p-2 rounded border border-blue-100">
+              <el-checkbox v-model="act.mabang_enabled">使用马帮 OpenAPI v2 接口协议 (自动计算 HMAC-SHA256 签名)</el-checkbox>
+            </div>
+
+            <div v-if="act.mabang_enabled" class="grid grid-cols-2 gap-2 bg-gray-100 p-3 rounded">
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">接口 URL</label>
+                <el-input v-model="act.url" size="small" placeholder="https://gwapi.mabangerp.com/api/v2"></el-input>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">马帮 API 名称 (api)</label>
+                <el-input v-model="act.api_name" size="small" placeholder="例: get-order-list"></el-input>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">AppKey (应用key)</label>
+                <el-input v-model="act.appkey" size="small" placeholder="开发者分配的 AppKey"></el-input>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">开发者密钥 (Secret)</label>
+                <el-input v-model="act.secret" size="small" type="password" show-password placeholder="开发者 Secret 密钥"></el-input>
+              </div>
+              <div class="col-span-2">
+                <label class="text-xs font-semibold text-gray-600 block mb-1">data 参数模板 (Json格式，支持变量入参)</label>
+                <el-input type="textarea" :rows="3" v-model="act.data_template" size="small" placeholder='{"status": "1", "orderId": "{订单号}", "shopName": "{店铺名称}"}'></el-input>
+              </div>
+            </div>
+
+            <div v-else class="space-y-2">
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">接口 URL</label>
+                <el-input v-model="act.url" size="small" placeholder="https://api.yourdomain.com/v1/orders/notify"></el-input>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-gray-600 block mb-1">Body 结构模板 (JSON数据支持变量入参)</label>
+                <el-input type="textarea" :rows="3" v-model="act.body_template" size="small" placeholder='{"orderId": "{订单号}", "shop": "{店铺名称}", "owner": "{责任人}"}'></el-input>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <el-button type="dashed" class="w-full" @click="addAction">+ 增加 Action 触发管道</el-button>
+
+      </el-form>
+      <template #footer>
+        <el-button @click="scenarioModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveScenario">保存场景配置</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 数据库配置 Modal -->
+    <el-dialog v-model="configModalVisible" title="MySQL 数据库全局设置" width="500px">
+      <el-form :model="mysqlConfig" label-width="110px">
+        <el-form-item label="MySQL 主机">
+          <el-input v-model="mysqlConfig.host"></el-input>
+        </el-form-item>
+        <el-form-item label="端口">
+          <el-input v-model.number="mysqlConfig.port"></el-input>
+        </el-form-item>
+        <el-form-item label="用户名">
+          <el-input v-model="mysqlConfig.user"></el-input>
+        </el-form-item>
+        <el-form-item label="密码">
+          <el-input type="password" v-model="mysqlConfig.password" show-password></el-input>
+        </el-form-item>
+        <el-form-item label="默认数据库">
+          <el-input v-model="mysqlConfig.database"></el-input>
+        </el-form-item>
+        <el-form-item label="轮询时间(秒)">
+          <el-input v-model.number="intervalSeconds"></el-input>
+        </el-form-item>
+        <el-form-item label="服务器BaseURL">
+          <el-input v-model="serverBaseUrl" placeholder="例如: http://172.16.12.188:8000 (供飞书客户端下载Excel)"></el-input>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="info" plain @click="testMySQL">测试连通性</el-button>
+        <el-button type="primary" @click="saveMySQLConfig">保存全局设置</el-button>
+      </template>
+    </el-dialog>
+
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    createApp({
+      setup() {
+        const activeTab = ref('scenarios');
+        const scenarios = ref([]);
+        const shopMappings = ref([]);
+        const loadingScenarios = ref(false);
+        const logs = ref([]);
+        const dedupCount = ref(0);
+        const dedupItems = ref([]);
+        const dedupFilterScenario = ref('');
+        const dedupSearchKey = ref('');
+
+        const filteredDedupItems = computed(() => {
+          if (!Array.isArray(dedupItems.value)) return [];
+          return dedupItems.value.filter(item => {
+            if (!item) return false;
+            const scenarioName = item.scenario_name || '';
+            const orderKey = item.order_key || (typeof item === 'string' ? item : '');
+            const matchScenario = !dedupFilterScenario.value || scenarioName === dedupFilterScenario.value;
+            const matchKey = !dedupSearchKey.value || orderKey.toLowerCase().includes(dedupSearchKey.value.toLowerCase());
+            return matchScenario && matchKey;
+          });
+        });
+
+        const scenarioModalVisible = ref(false);
+        const configModalVisible = ref(false);
+        const shopModalVisible = ref(false);
+
+        const runningAll = ref(false);
+        const testingSQL = ref(false);
+        const sqlTestResult = ref(null);
+
+        const mysqlConfig = ref({ host: '127.0.0.1', port: 3306, user: 'root', password: '', database: 'data_analysis' });
+        const intervalSeconds = ref(60);
+        const serverBaseUrl = ref('http://127.0.0.1:8000');
+
+        const editForm = ref({
+          id: null,
+          name: '',
+          description: '',
+          order_key_field: '订单号',
+          sql_text: '',
+          enabled: 1,
+          actions: []
+        });
+
+        const shopEditForm = ref({
+          id: null,
+          shop_name: '',
+          user_name: '',
+          feishu_user_id: '',
+          id_type: 'open_id'
+        });
+
+        const fetchScenarios = async () => {
+          loadingScenarios.value = true;
+          try {
+            const res = await axios.get('/api/scenarios');
+            scenarios.value = res.data;
+          } catch(e) {
+            ElementPlus.ElMessage.error('加载场景列表失败');
+          } finally {
+            loadingScenarios.value = false;
+          }
+        };
+
+        const fetchShopMappings = async () => {
+          const res = await axios.get('/api/mappings/shops');
+          shopMappings.value = res.data;
+        };
+
+        const fetchMySQLConfig = async () => {
+          const res = await axios.get('/api/config/mysql');
+          mysqlConfig.value = res.data;
+          const res2 = await axios.get('/api/config/interval');
+          intervalSeconds.value = res2.data.interval_seconds;
+          const res3 = await axios.get('/api/config/base-url');
+          serverBaseUrl.value = res3.data.server_base_url;
+        };
+
+        const fetchLogs = async () => {
+          const res = await axios.get('/api/logs');
+          logs.value = res.data;
+        };
+
+        const fetchDedup = async () => {
+          try {
+            const res = await axios.get('/api/dedup/records');
+            dedupCount.value = res.data.total || 0;
+            dedupItems.value = res.data.items || [];
+          } catch(e) {
+            console.error('获取防重记录失败:', e);
+          }
+        };
+
+        const openScenarioModal = (sc) => {
+          sqlTestResult.value = null;
+          if (sc) {
+            editForm.value = JSON.parse(JSON.stringify(sc));
+            if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
+          } else {
+            editForm.value = {
+              id: null,
+              name: '',
+              description: '',
+              order_key_field: '订单号',
+              send_mode: 'batch',
+              sql_text: "SELECT platformOrderId as '订单号', shopName as '店铺名称' FROM data_analysis.mb_order_header LIMIT 10",
+              enabled: 1,
+              actions: [
+                { type: 'feishu', webhook_url: '', title: '订单告警', template: '订单号: {订单号}\n店铺: {店铺名称}\n责任人: <at user_id="{feishu_user_id}">{责任人}</at>' }
+              ]
+            };
+          }
+          scenarioModalVisible.value = true;
+        };
+
+        const openShopModal = () => {
+          activeTab.value = 'shops';
+        };
+
+        const openShopEditModal = (item) => {
+          if (item) {
+            shopEditForm.value = JSON.parse(JSON.stringify(item));
+          } else {
+            shopEditForm.value = { id: null, shop_name: '', user_name: '', feishu_user_id: '', id_type: 'open_id' };
+          }
+          shopModalVisible.value = true;
+        };
+
+        const saveShopMapping = async () => {
+          if (!shopEditForm.value.shop_name || !shopEditForm.value.user_name || !shopEditForm.value.feishu_user_id) {
+            ElementPlus.ElMessage.warning('店铺名称、责任人及飞书ID不能为空');
+            return;
+          }
+          try {
+            if (shopEditForm.value.id) {
+              await axios.put(`/api/mappings/shops/${shopEditForm.value.id}`, shopEditForm.value);
+              ElementPlus.ElMessage.success('更新成功');
+            } else {
+              await axios.post('/api/mappings/shops', shopEditForm.value);
+              ElementPlus.ElMessage.success('添加成功');
+            }
+            shopModalVisible.value = false;
+            fetchShopMappings();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存映射失败');
+          }
+        };
+
+        const deleteShopMapping = async (item) => {
+          if (confirm(`确定删除店铺 [${item.shop_name}] 的责任人绑定关系吗？`)) {
+            await axios.delete(`/api/mappings/shops/${item.id}`);
+            ElementPlus.ElMessage.success('已删除关联');
+            fetchShopMappings();
+          }
+        };
+
+        const addAction = () => {
+          editForm.value.actions.push({
+            type: 'feishu',
+            webhook_url: '',
+            title: '监控告警提醒',
+            template: '订单号: {订单号}\n责任人: <at user_id="{feishu_user_id}">{责任人}</at>'
+          });
+        };
+
+        const removeAction = (idx) => {
+          editForm.value.actions.splice(idx, 1);
+        };
+
+        const testSQL = async () => {
+          if (!editForm.value.sql_text) return;
+          testingSQL.value = true;
+          sqlTestResult.value = null;
+          try {
+            const res = await axios.post('/api/scenarios/test-sql', { sql_text: editForm.value.sql_text });
+            sqlTestResult.value = res.data;
+          } catch(e) {
+            sqlTestResult.value = { success: false, message: e.message };
+          } finally {
+            testingSQL.value = false;
+          }
+        };
+
+        const saveScenario = async () => {
+          if (!editForm.value.name || !editForm.value.sql_text) {
+            ElementPlus.ElMessage.warning('场景名称和 SQL 语句不能为空！');
+            return;
+          }
+          try {
+            if (editForm.value.id) {
+              await axios.put(`/api/scenarios/${editForm.value.id}`, editForm.value);
+              ElementPlus.ElMessage.success('更新场景成功');
+            } else {
+              await axios.post('/api/scenarios', editForm.value);
+              ElementPlus.ElMessage.success('新建场景成功');
+            }
+            scenarioModalVisible.value = false;
+            fetchScenarios();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存场景失败');
+          }
+        };
+
+        const toggleScenario = async (sc) => {
+          await axios.post(`/api/scenarios/${sc.id}/toggle`, { enabled: sc.enabled });
+          ElementPlus.ElMessage.success('更新启用状态成功');
+        };
+
+        const deleteScenario = async (sc) => {
+          if (confirm(`确定删除场景 [${sc.name}] 吗？`)) {
+            await axios.delete(`/api/scenarios/${sc.id}`);
+            ElementPlus.ElMessage.success('已成功删除场景');
+            fetchScenarios();
+          }
+        };
+
+        const runSingleScenario = async (sc) => {
+          const res = await axios.post(`/api/scenarios/${sc.id}/run`);
+          ElementPlus.ElMessage.info(`场景 [${sc.name}] 扫出 ${res.data.total} 条，新触发 ${res.data.processed} 条`);
+          fetchLogs();
+          fetchDedup();
+        };
+
+        const handleRunAll = async () => {
+          runningAll.value = true;
+          try {
+            const res = await axios.post('/api/scenarios/run-all');
+            ElementPlus.ElMessage.success('全部生效场景扫描完毕');
+            fetchLogs();
+            fetchDedup();
+          } catch(e) {
+            ElementPlus.ElMessage.error('扫瞄失败');
+          } finally {
+            runningAll.value = false;
+          }
+        };
+
+        const openConfigModal = () => {
+          configModalVisible.value = true;
+        };
+
+        const testMySQL = async () => {
+          const res = await axios.post('/api/config/mysql/test', mysqlConfig.value);
+          if (res.data.success) {
+            ElementPlus.ElMessage.success(res.data.message);
+          } else {
+            ElementPlus.ElMessage.error(res.data.message);
+          }
+        };
+
+        const saveMySQLConfig = async () => {
+          await axios.post('/api/config/mysql', mysqlConfig.value);
+          await axios.post('/api/config/interval', { interval_seconds: intervalSeconds.value });
+          await axios.post('/api/config/base-url', { server_base_url: serverBaseUrl.value });
+          ElementPlus.ElMessage.success('全局设置保存成功');
+          configModalVisible.value = false;
+        };
+
+        const clearDedup = async () => {
+          if (confirm('确定要清空全部防重标记库吗？清空后所有场景已处理过的订单再次被查出时都将重新触发。')) {
+            await axios.post('/api/dedup/clear');
+            ElementPlus.ElMessage.success('已清空全部防重库');
+            fetchDedup();
+          }
+        };
+
+        const removeSingleDedup = async (item) => {
+          if (confirm(`确定删除场景 [${item.scenario_name}] 下单号 [${item.order_key}] 的防重记录吗？`)) {
+            try {
+              await axios.post('/api/dedup/remove-item', { scenario_name: item.scenario_name, order_key: item.order_key });
+              ElementPlus.ElMessage.success('已成功删除该条防重记录');
+              fetchDedup();
+            } catch(e) {
+              ElementPlus.ElMessage.error('删除防重记录失败');
+            }
+          }
+        };
+
+        const clearScenarioDedup = async () => {
+          if (!dedupFilterScenario.value) return;
+          if (confirm(`确定清空场景 [${dedupFilterScenario.value}] 下的所有防重记录吗？`)) {
+            try {
+              const res = await axios.post('/api/dedup/remove-scenario', { scenario_name: dedupFilterScenario.value });
+              ElementPlus.ElMessage.success(res.data.message);
+              fetchDedup();
+            } catch(e) {
+              ElementPlus.ElMessage.error('清空场景防重记录失败');
+            }
+          }
+        };
+
+        onMounted(() => {
+          fetchScenarios();
+          fetchShopMappings();
+          fetchMySQLConfig();
+          fetchLogs();
+          fetchDedup();
+        });
+
+        return {
+          activeTab,
+          scenarios,
+          shopMappings,
+          loadingScenarios,
+          logs,
+          dedupCount,
+          dedupItems,
+          scenarioModalVisible,
+          configModalVisible,
+          shopModalVisible,
+          runningAll,
+          testingSQL,
+          sqlTestResult,
+          mysqlConfig,
+          intervalSeconds,
+          serverBaseUrl,
+          editForm,
+          shopEditForm,
+          openScenarioModal,
+          openShopModal,
+          openShopEditModal,
+          saveShopMapping,
+          deleteShopMapping,
+          addAction,
+          removeAction,
+          testSQL,
+          saveScenario,
+          toggleScenario,
+          deleteScenario,
+          runSingleScenario,
+          handleRunAll,
+          openConfigModal,
+          testMySQL,
+          saveMySQLConfig,
+          clearDedup,
+          dedupFilterScenario,
+          dedupSearchKey,
+          filteredDedupItems,
+          removeSingleDedup,
+          clearScenarioDedup,
+          fetchLogs
+        };
+      }
+    }).use(ElementPlus).mount('#app');
+  </script>
+</body>
+</html>

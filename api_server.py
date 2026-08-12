@@ -1,0 +1,312 @@
+import json
+import threading
+import logging
+from typing import List, Dict, Any, Optional
+from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, FileResponse
+from pydantic import BaseModel
+
+from app_db import get_db, init_db
+from db_manager import DBManager
+from monitor_engine import OrderMonitorEngine
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(name)s - %(message)s')
+logger = logging.getLogger("OrderMonitor.API")
+
+# 初始化后端 SQLite 数据库
+init_db()
+
+app = FastAPI(title="订单异常与状态监控平台", version="2.1.0")
+
+engine = OrderMonitorEngine()
+
+# Pydantic 校验模型
+class MySQLConfigModel(BaseModel):
+    host: str
+    port: int = 3306
+    user: str
+    password: str
+    database: str
+    charset: str = "utf8mb4"
+
+class ScenarioModel(BaseModel):
+    id: Optional[int] = None
+    name: str
+    description: Optional[str] = ""
+    sql_text: str
+    enabled: int = 1
+    send_mode: str = "batch"
+    order_key_field: str = "订单号"
+    actions: List[Dict[str, Any]]
+
+class ShopUserMappingModel(BaseModel):
+    id: Optional[int] = None
+    shop_name: str
+    user_name: str
+    feishu_user_id: str
+    id_type: str = "open_id"
+
+class TestSQLModel(BaseModel):
+    sql_text: str
+
+# ----------------- 店铺与责任人/飞书绑定 API -----------------
+
+@app.get("/api/mappings/shops")
+def list_shop_mappings():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM shop_user_mappings ORDER BY id DESC")
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return rows
+
+@app.post("/api/mappings/shops")
+def create_shop_mapping(item: ShopUserMappingModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+        INSERT INTO shop_user_mappings (shop_name, user_name, feishu_user_id, id_type)
+        VALUES (?, ?, ?, ?)
+        """, (item.shop_name.strip(), item.user_name.strip(), item.feishu_user_id.strip(), item.id_type))
+        conn.commit()
+        m_id = cursor.lastrowid
+        conn.close()
+        return {"status": "ok", "id": m_id, "message": "添加店铺责任人成功"}
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"保存失败，店铺名称可能已存在: {e}")
+
+@app.put("/api/mappings/shops/{m_id}")
+def update_shop_mapping(m_id: int, item: ShopUserMappingModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+    UPDATE shop_user_mappings
+    SET shop_name = ?, user_name = ?, feishu_user_id = ?, id_type = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+    """, (item.shop_name.strip(), item.user_name.strip(), item.feishu_user_id.strip(), item.id_type, m_id))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "店铺责任人更新成功"}
+
+@app.delete("/api/mappings/shops/{m_id}")
+def delete_shop_mapping(m_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM shop_user_mappings WHERE id = ?", (m_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "成功删除店铺责任人关联"}
+
+# ----------------- 数据库配置 API -----------------
+
+@app.get("/api/config/mysql")
+def get_mysql_config():
+    return DBManager.get_mysql_config()
+
+@app.post("/api/config/mysql")
+def update_mysql_config(config: MySQLConfigModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps(config.dict()),))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "MySQL 连接配置更新成功"}
+
+@app.post("/api/config/mysql/test")
+def test_mysql_connection(config: MySQLConfigModel):
+    success, msg = DBManager.test_connection(config.dict())
+    return {"success": success, "message": msg}
+
+@app.get("/api/config/interval")
+def get_interval():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM sys_configs WHERE key = 'interval_seconds'")
+    row = cursor.fetchone()
+    conn.close()
+    return {"interval_seconds": int(row['value']) if row else 60}
+
+@app.post("/api/config/interval")
+def update_interval(payload: Dict[str, int]):
+    sec = payload.get("interval_seconds", 60)
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'interval_seconds'", (str(sec),))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "监控轮询间隔已保存"}
+
+@app.get("/api/config/base-url")
+def get_base_url():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT value FROM sys_configs WHERE key = 'server_base_url'")
+    row = cursor.fetchone()
+    conn.close()
+    return {"server_base_url": row['value'] if row else "http://127.0.0.1:8000"}
+
+@app.post("/api/config/base-url")
+def update_base_url(payload: Dict[str, str]):
+    base_url = payload.get("server_base_url", "http://127.0.0.1:8000").rstrip('/')
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("INSERT OR REPLACE INTO sys_configs (key, value) VALUES ('server_base_url', ?)", (base_url,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "外网/服务基础访问地址已更新"}
+
+# ----------------- 场景管理 CRUD API -----------------
+
+@app.get("/api/scenarios")
+def list_scenarios():
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM scenarios ORDER BY id DESC")
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    for r in rows:
+        r['actions'] = json.loads(r['actions_json']) if r.get('actions_json') else []
+    return rows
+
+@app.post("/api/scenarios")
+def create_scenario(sc: ScenarioModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, actions_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (sc.name, sc.description, sc.sql_text, sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions)))
+        conn.commit()
+        sc_id = cursor.lastrowid
+        conn.close()
+        return {"status": "ok", "id": sc_id, "message": "新建监控场景成功"}
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"保存失败，场景名称可能重复: {e}")
+
+@app.put("/api/scenarios/{sc_id}")
+def update_scenario(sc_id: int, sc: ScenarioModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+    UPDATE scenarios 
+    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, actions_json = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+    """, (sc.name, sc.description, sc.sql_text, sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc_id))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "场景更新成功"}
+
+@app.delete("/api/scenarios/{sc_id}")
+def delete_scenario(sc_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM scenarios WHERE id = ?", (sc_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "场景已成功删除"}
+
+@app.post("/api/scenarios/{sc_id}/toggle")
+def toggle_scenario(sc_id: int, payload: Dict[str, int]):
+    enabled = payload.get("enabled", 1)
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE scenarios SET enabled = ? WHERE id = ?", (enabled, sc_id))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"场景开关已调整为 {'启用' if enabled else '禁用'}"}
+
+# ----------------- SQL 测试与手动试运行 -----------------
+
+@app.post("/api/scenarios/test-sql")
+def test_scenario_sql(payload: TestSQLModel):
+    try:
+        results = DBManager.fetch_all(payload.sql_text)
+        return {
+            "success": True,
+            "total": len(results),
+            "rows": results[:20],
+            "columns": list(results[0].keys()) if results else []
+        }
+    except Exception as e:
+        return {"success": False, "message": f"SQL 执行异常: {str(e)}"}
+
+@app.post("/api/scenarios/{sc_id}/run")
+def run_single_scenario(sc_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM scenarios WHERE id = ?", (sc_id,))
+    sc = cursor.fetchone()
+    conn.close()
+    if not sc:
+        raise HTTPException(status_code=404, detail="目标场景不存在")
+    
+    res = engine.run_scenario(dict(sc))
+    return res
+
+@app.post("/api/scenarios/run-all")
+def run_all_scenarios():
+    res = engine.run_all_enabled()
+    return {"status": "ok", "details": res}
+
+# ----------------- 触发日志与防重记录查看 -----------------
+
+@app.get("/api/logs")
+def get_execution_logs(limit: int = 100):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM execution_logs ORDER BY id DESC LIMIT ?", (limit,))
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return rows
+
+@app.get("/api/dedup/records")
+def get_dedup_records():
+    records = list(engine.dedup_manager.processed_keys)
+    items = []
+    for r in records:
+        if ":" in r:
+            parts = r.split(":", 1)
+            items.append({"scenario_name": parts[0], "order_key": parts[1], "raw": r})
+        else:
+            items.append({"scenario_name": "未知场景", "order_key": r, "raw": r})
+    return {"total": len(items), "items": items}
+
+@app.post("/api/dedup/remove-item")
+def remove_dedup_item(payload: Dict[str, str]):
+    scenario_name = payload.get("scenario_name", "").strip()
+    order_key = payload.get("order_key", "").strip()
+    if not scenario_name or not order_key:
+        raise HTTPException(status_code=400, detail="缺失 scenario_name 或 order_key 参数")
+    
+    success = engine.dedup_manager.remove_record(scenario_name, order_key)
+    if success:
+        return {"status": "ok", "message": f"成功删除防重记录: [{scenario_name}] - {order_key}"}
+    else:
+        return {"status": "error", "message": "目标防重记录不存在或已被删除"}
+
+@app.post("/api/dedup/remove-scenario")
+def remove_dedup_scenario(payload: Dict[str, str]):
+    scenario_name = payload.get("scenario_name", "").strip()
+    if not scenario_name:
+        raise HTTPException(status_code=400, detail="缺失 scenario_name 参数")
+    
+    count = engine.dedup_manager.remove_scenario_records(scenario_name)
+    return {"status": "ok", "message": f"成功清空场景 [{scenario_name}] 下的 {count} 条防重记录"}
+
+@app.post("/api/dedup/clear")
+def clear_dedup_records():
+    engine.dedup_manager.processed_keys.clear()
+    engine.dedup_manager._save()
+    return {"status": "ok", "message": "防重纪录库已清空"}
+
+# 静态 UI 文件挂载
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
+@app.get("/")
+def read_root():
+    return FileResponse("static/index.html")
