@@ -41,47 +41,47 @@
     </header>
 
     <!-- 主体区域 -->
-    <div class="flex-1 max-w-7xl w-full mx-auto p-6 flex flex-col space-y-6">
+    <div class="flex-1 max-w-[96%] w-full mx-auto p-4 flex flex-col space-y-4">
       
       <!-- 统计卡片 -->
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-indigo-500">
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-indigo-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">已配置场景数</div>
-            <div class="text-2xl font-bold text-gray-800 mt-1">{{ scenarios.length }}</div>
+            <div class="text-xl font-bold text-gray-800 mt-0.5">{{ scenarios.length }}</div>
           </div>
-          <div class="p-3 bg-indigo-50 text-indigo-600 rounded-full">📋</div>
+          <div class="p-2 bg-indigo-50 text-indigo-600 rounded-full text-lg">📋</div>
         </div>
-        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-green-500">
+        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-green-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">绑定店铺责任人</div>
-            <div class="text-2xl font-bold text-green-600 mt-1">{{ shopMappings.length }}</div>
+            <div class="text-xl font-bold text-green-600 mt-0.5">{{ shopMappings.length }}</div>
           </div>
-          <div class="p-3 bg-green-50 text-green-600 rounded-full">👤</div>
+          <div class="p-2 bg-green-50 text-green-600 rounded-full text-lg">👤</div>
         </div>
-        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-amber-500">
+        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-amber-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">已防重已处理单量</div>
-            <div class="text-2xl font-bold text-amber-600 mt-1">{{ dedupCount }}</div>
+            <div class="text-xl font-bold text-amber-600 mt-0.5">{{ dedupCount }}</div>
           </div>
-          <div class="p-3 bg-amber-50 text-amber-600 rounded-full">🛡️</div>
+          <div class="p-2 bg-amber-50 text-amber-600 rounded-full text-lg">🛡️</div>
         </div>
-        <div class="bg-white rounded-lg p-5 shadow flex justify-between items-center border-l-4 border-blue-500">
+        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-blue-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">数据库主机</div>
-            <div class="text-lg font-bold text-blue-600 mt-1 truncate max-w-[150px]">{{ mysqlConfig.host }}:{{ mysqlConfig.port }}</div>
+            <div class="text-base font-bold text-blue-600 mt-0.5 truncate max-w-[180px]">{{ mysqlConfig.host }}:{{ mysqlConfig.port }}</div>
           </div>
-          <div class="p-3 bg-blue-50 text-blue-600 rounded-full">🗄️</div>
+          <div class="p-2 bg-blue-50 text-blue-600 rounded-full text-lg">🗄️</div>
         </div>
       </div>
 
       <!-- 选项卡标签 -->
       <div class="bg-white rounded-lg shadow">
-        <el-tabs v-model="activeTab" class="px-6 pt-2">
+        <el-tabs v-model="activeTab" class="px-5 pt-1">
           
           <!-- Tab 1: 监控场景列表 -->
           <el-tab-pane label="🔍 监控场景管理" name="scenarios">
-            <div class="py-4 flex justify-between items-center">
+            <div class="py-2.5 flex justify-between items-center">
               <span class="text-gray-600 text-sm">管理并扩充需要轮询查询的特定订单 SQL 过滤规则及后续触发动作。在模板中使用 <code class="bg-gray-100 text-indigo-700 px-1 font-mono">{责任人}</code> 可自动替换为对应店铺负责人并艾特。</span>
               <el-button type="primary" icon="Plus" @click="openScenarioModal(null)">
                 新增监控场景
