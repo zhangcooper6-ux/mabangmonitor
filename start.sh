@@ -6,12 +6,18 @@
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 PID_FILE="$APP_DIR/app.pid"
 LOG_FILE="$APP_DIR/app.log"
-PYTHON_BIN="$APP_DIR/venv/bin/python"
 
-# 检查虚拟环境
-if [ ! -f "$PYTHON_BIN" ]; then
-    PYTHON_BIN="python3"
+# 智能判断 Python 解释器路径
+if [ -f "$APP_DIR/venv/bin/python" ]; then
+    PYTHON_BIN="$APP_DIR/venv/bin/python"
+elif [ -f "$APP_DIR/.venv/bin/python" ]; then
+    PYTHON_BIN="$APP_DIR/.venv/bin/python"
+else
+    # 动态获取当前环境调用的 python3 绝对路径
+    PYTHON_BIN="$(which python3 2>/dev/null || which python)"
 fi
+
+echo "ℹ️ 当前使用的 Python 解释器: $PYTHON_BIN"
 
 # 检查是否已经在运行
 if [ -f "$PID_FILE" ]; then
@@ -36,7 +42,7 @@ sleep 2
 if kill -0 "$NEW_PID" 2>/dev/null; then
     echo "✅ 服务启动成功! PID: $NEW_PID"
     echo "📋 运行日志文件: $LOG_FILE"
-    echo "🌐 访问地址: http://$(hostname -I | awk '{print $1}'):8000"
+    echo "🌐 访问地址: http://$(hostname -I 2>/dev/null | awk '{print $1}'):8000"
 else
     echo "❌ 服务启动失败，请检查日志: $LOG_FILE"
     cat "$LOG_FILE" | tail -n 20
