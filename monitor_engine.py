@@ -48,6 +48,13 @@ class OrderMonitorEngine:
 
         if not unprocessed:
             logger.info(f"场景 [{name}] 无新增未处理订单。")
+            ActionHandler.log_execution(
+                scenario_name=name,
+                order_key="CHECK_NO_NEW",
+                status="SUCCESS",
+                action_type="scheduled_check",
+                detail=f"计划任务自动扫描完成：共查出 {len(rows)} 条符合条件订单，无新增待处理单"
+            )
             return {"scenario": name, "total": len(rows), "processed": 0, "status": "SUCCESS"}
 
         logger.info(f"场景 [{name}] 共有 {len(unprocessed)} 条增量待处理订单")
