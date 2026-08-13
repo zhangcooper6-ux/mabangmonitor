@@ -9,9 +9,9 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("OrderMonitor.AppMain")
 
 def start_backend_scheduler():
-    """启动独立线程运行 MySQL 定时扫描引擎"""
+    """启动后台订单监控定时引擎"""
     logger.info("启动后台订单监控定时引擎...")
-    engine = OrderMonitorEngine()
+    from api_server import engine
     engine.start_loop()
 
 if __name__ == "__main__":

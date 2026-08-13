@@ -266,6 +266,7 @@ def get_execution_logs(limit: int = 100):
 
 @app.get("/api/dedup/records")
 def get_dedup_records():
+    engine.dedup_manager._load()
     records = list(engine.dedup_manager.processed_keys)
     items = []
     for r in records:
