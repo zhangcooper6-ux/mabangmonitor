@@ -87,8 +87,14 @@ class ActionHandler:
             if shop_name not in shops_summary:
                 m = ActionHandler.get_shop_user_mapping(shop_name)
                 shops_summary[shop_name] = m.get("user_name", "未绑定")
-                if m.get("feishu_user_id"):
-                    at_users.add((m["feishu_user_id"], m.get("user_name", "")))
+                raw_uids = m.get("feishu_user_id", "")
+                raw_names = m.get("user_name", "")
+                if raw_uids:
+                    uids = [u.strip() for u in raw_uids.replace("，", ",").split(",") if u.strip()]
+                    names = [n.strip() for n in raw_names.replace("，", ",").split(",") if n.strip()]
+                    for i, uid in enumerate(uids):
+                        uname = names[i] if i < len(names) else ""
+                        at_users.add((uid, uname))
 
         total_count = len(rows)
         title = action_cfg.get("title") or f"⚠️ 【{scenario_name}】异常订单批量告警"
@@ -244,7 +250,13 @@ class ActionHandler:
                 if user_id == "all":
                     formatted_content += "\n\n<at id=all></at>"
                 elif user_id:
-                    formatted_content += f"\n\n<at id={user_id}>{user_name}</at>"
+                    uids = [u.strip() for u in user_id.replace("，", ",").split(",") if u.strip()]
+                    names = [n.strip() for n in user_name.replace("，", ",").split(",") if n.strip()]
+                    at_items = []
+                    for i, uid in enumerate(uids):
+                        un = names[i] if i < len(names) else ""
+                        at_items.append(f"<at id={uid}>{un}</at>")
+                    formatted_content += "\n\n" + " ".join(at_items)
                 # 未配置绑定关系 (user_id 为空) 时，不增加任何艾特
 
             payload = {
