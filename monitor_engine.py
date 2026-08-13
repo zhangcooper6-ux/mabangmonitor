@@ -84,8 +84,6 @@ class OrderMonitorEngine:
                     res, detail = ActionHandler.send_feishu_batch(action, unprocessed_rows, scenario_name=name)
                     if not res:
                         feishu_success = False
-            else:
-                feishu_success = False
 
             # 2. 逐单处理 API Action，并实现对 API 调用成功的单号实时标记防重
             for order_key, row in unprocessed:
@@ -96,9 +94,12 @@ class OrderMonitorEngine:
                         if not success:
                             order_api_success = False
 
-                # 如果没有飞书 Action，则以 API 执行结果防重；如果有飞书 Action，则需两者均成功
+                # 如果没有飞书 Action，则以 API 执行结果防重；如果有飞书 Action，在没有 API Action 时只要飞书成功即标记防重
                 if feishu_actions:
-                    is_final_success = feishu_success and order_api_success
+                    if api_actions:
+                        is_final_success = feishu_success and order_api_success
+                    else:
+                        is_final_success = feishu_success
                 else:
                     is_final_success = order_api_success
 
