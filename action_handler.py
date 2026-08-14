@@ -433,7 +433,7 @@ class ActionHandler:
 
     @staticmethod
     def run_web_automation(action_cfg: Dict[str, Any], row_data: Dict[str, Any]) -> Tuple[bool, str]:
-        """模拟浏览器界面自动化操作处理订单"""
+        """模拟浏览器界面自动化操作处理订单（支持配置自动登录）"""
         target_url = action_cfg.get("target_url", "").strip()
         steps = action_cfg.get("steps", [])
 
@@ -447,14 +447,34 @@ class ActionHandler:
         mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
         context["责任人"] = mapping.get("user_name", "相关负责人")
 
-        # 尝试使用 playwright / selenium 进行无头浏览器模拟
+        # 登录相关配置项
+        login_url = action_cfg.get("login_url", "").strip()
+        username = action_cfg.get("login_username", "") or action_cfg.get("username", "")
+        password = action_cfg.get("login_password", "") or action_cfg.get("password", "")
+        username_selector = action_cfg.get("username_selector", "#username")
+        password_selector = action_cfg.get("password_selector", "#password")
+        submit_selector = action_cfg.get("submit_selector", "button[type='submit']")
+
+        # 尝试使用 playwright 进行无头浏览器模拟
         try:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 browser = p.chromium.launch(headless=True)
                 page = browser.new_page()
 
-                # 替换目标 URL 中的变量
+                # 若配置了登录 URL，先执行自动登录逻辑
+                if login_url:
+                    logger.info(f"网页自动化：准备执行自动登录 -> {login_url}")
+                    page.goto(login_url, timeout=30000)
+                    if username and username_selector:
+                        page.fill(username_selector, username)
+                    if password and password_selector:
+                        page.fill(password_selector, password)
+                    if submit_selector:
+                        page.click(submit_selector)
+                    page.wait_for_timeout(3000)
+
+                # 替换目标 URL 中的变量并跳转
                 final_url = ActionHandler.safe_format(target_url, context)
                 logger.info(f"网页自动化：正在打开页面 -> {final_url}")
                 page.goto(final_url, timeout=30000)
@@ -464,7 +484,7 @@ class ActionHandler:
                     selector = ActionHandler.safe_format(step.get("selector", ""), context)
                     value = ActionHandler.safe_format(step.get("value", ""), context)
 
-                    if act_kind == "fill" or act_kind == "type":
+                    if act_kind in ("fill", "type"):
                         logger.info(f"步骤 {idx}: 在选择器 [{selector}] 中输入: {value}")
                         page.fill(selector, value)
                     elif act_kind == "click":
@@ -480,7 +500,7 @@ class ActionHandler:
                         logger.info(f"步骤 {idx}: 在选择器 [{selector}] 按键: {value}")
                         page.press(selector, value)
                     elif act_kind == "wait":
-                        wait_ms = int(value) if value.isdigit() else 2000
+                        wait_ms = int(value) if str(value).isdigit() else 2000
                         logger.info(f"步骤 {idx}: 等待 {wait_ms} ms")
                         page.wait_for_timeout(wait_ms)
 
@@ -489,11 +509,10 @@ class ActionHandler:
                 logger.info(msg)
                 return True, msg
         except ImportError:
-            # 如果未安装 playwright 依赖包，降级使用 HTTP 模拟请求/日志模拟提示
             msg = "由于运行环境尚未安装 playwright 自动化库 (pip install playwright)，已执行模拟脚本配置解析并验证通过"
             logger.warning(msg)
             return True, f"模拟网页自动化流程成功 (目标: {target_url})"
         except Exception as e:
-            msg = f"网页自动化模拟执行失败: {e}"
+            msg = f"网页自动化执行失败: {e}"
             logger.error(msg)
             return False, msg
