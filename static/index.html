@@ -338,6 +338,9 @@
 
           <!-- 网页界面自动化专属设置 -->
           <div v-if="act.type === 'web_automation'" class="space-y-3 bg-indigo-50/50 p-3 rounded border border-indigo-100">
+            <div class="flex items-center space-x-2 bg-indigo-50 p-2 rounded border border-indigo-100">
+              <el-checkbox v-model="act.batch_mode">开启多单批量查询模式 (一次性把本次查出的所有单号填入文本域/输入框中)</el-checkbox>
+            </div>
             
             <!-- 自动登录扩展配置 -->
             <div class="bg-white p-3 rounded border space-y-2">
@@ -394,7 +397,7 @@
                   <el-option label="⏳ 等待 (wait)" value="wait"></el-option>
                 </el-select>
                 <el-input v-model="step.selector" size="small" placeholder="CSS选择器/ID，如: #btn-intercept 或 .submit-btn"></el-input>
-                <el-input v-if="step.action !== 'click'" v-model="step.value" size="small" placeholder="输入值/等待毫秒数(例: {订单号} 或 2000)"></el-input>
+                <el-input v-if="step.action !== 'click'" v-model="step.value" size="small" placeholder="输入值(例: {订单号}、{换行订单号}、{逗号订单号} 或 2000)"></el-input>
                 <el-button type="danger" link size="small" @click="removeStep(act, sIdx)">✕</el-button>
               </div>
               <div v-if="!act.steps || act.steps.length === 0" class="text-xs text-gray-400 italic">暂无步骤，点击右上方增加指令</div>

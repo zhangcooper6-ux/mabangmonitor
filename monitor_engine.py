@@ -84,8 +84,8 @@ class OrderMonitorEngine:
             unprocessed_rows = [item[1] for item in unprocessed]
 
             feishu_actions = [a for a in actions if a.get("type", "").lower() == "feishu"]
-            # 非飞书类的动作（API、web_automation等）均按单号逐笔触发
-            other_actions = [a for a in actions if a.get("type", "").lower() != "feishu"]
+            web_batch_actions = [a for a in actions if a.get("type", "").lower() in ("web_automation", "web") and a.get("batch_mode") is True]
+            single_actions = [a for a in actions if a not in feishu_actions and a not in web_batch_actions]
 
             # 1. 优先处理飞书批量汇总
             feishu_success = True
@@ -95,29 +95,38 @@ class OrderMonitorEngine:
                     if not res:
                         feishu_success = False
 
-            # 2. 逐单处理非飞书 Action (API / web_automation)，并实时记录防重
+            # 2. 处理网页批量自动化 Action
+            web_batch_success = True
+            if web_batch_actions:
+                for action in web_batch_actions:
+                    res, detail = ActionHandler.run_web_automation_batch(action, unprocessed_rows, scenario_name=name)
+                    ActionHandler.log_execution(
+                        scenario_name=name,
+                        order_key=f"WEB_BATCH_{len(unprocessed)}_ORDERS",
+                        status="SUCCESS" if res else "FAILED",
+                        action_type="web_automation_batch",
+                        detail=detail
+                    )
+                    if not res:
+                        web_batch_success = False
+
+            # 3. 逐单处理单笔 Action (API / 普通逐单网页自动化)，并实时记录防重
             for order_key, row in unprocessed:
                 other_success = True
-                if other_actions:
-                    for action in other_actions:
+                if single_actions:
+                    for action in single_actions:
                         success = ActionHandler.execute(action, row, scenario_name=name, order_key=order_key)
                         if not success:
                             other_success = False
 
-                # 防重依据判定：有飞书看飞书与其它Action；无飞书只看其它Action
-                if feishu_actions:
-                    if other_actions:
-                        is_final_success = feishu_success and other_success
-                    else:
-                        is_final_success = feishu_success
-                else:
-                    is_final_success = other_success
+                # 最终成功判断
+                is_final_success = feishu_success and web_batch_success and other_success
 
                 if is_final_success:
-                        shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
-                        user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
-                        self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name)
-                        processed_count += 1
+                    shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
+                    user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
+                    self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name)
+                    processed_count += 1
 
             if feishu_actions and feishu_success:
                 ActionHandler.log_execution(
