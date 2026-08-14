@@ -338,8 +338,13 @@
 
           <!-- 网页界面自动化专属设置 -->
           <div v-if="act.type === 'web_automation'" class="space-y-3 bg-indigo-50/50 p-3 rounded border border-indigo-100">
-            <div class="flex items-center space-x-2 bg-indigo-50 p-2 rounded border border-indigo-100">
-              <el-checkbox v-model="act.batch_mode">开启多单批量查询模式 (一次性把本次查出的所有单号填入文本域/输入框中)</el-checkbox>
+            <div class="flex items-center justify-between bg-indigo-50 p-2 rounded border border-indigo-100">
+              <el-checkbox v-model="act.batch_mode">开启多单批量查询模式 (填入文本域/输入框中)</el-checkbox>
+              <div v-if="act.batch_mode" class="flex items-center space-x-1">
+                <span class="text-xs text-gray-600 font-medium">每批次上限单量:</span>
+                <el-input v-model.number="act.batch_size" size="small" style="width: 80px" placeholder="例: 50"></el-input>
+                <span class="text-xs text-gray-500">单(填0或留空表示全量)</span>
+              </div>
             </div>
             
             <!-- 自动登录扩展配置 -->

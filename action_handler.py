@@ -433,7 +433,7 @@ class ActionHandler:
 
     @staticmethod
     def run_web_automation_batch(action_cfg: Dict[str, Any], rows: List[Dict[str, Any]], scenario_name: str) -> Tuple[bool, str]:
-        """批量模拟浏览器界面自动化操作（一次性将多单号填入批量查询框/文本域并触发）"""
+        """批量模拟浏览器界面自动化操作（支持配置每批次分批大小，如每批最多50条）"""
         target_url = action_cfg.get("target_url", "").strip()
         steps = action_cfg.get("steps", [])
 
@@ -445,23 +445,18 @@ class ActionHandler:
         if not rows:
             return True, "零数据跳过网页批量自动化"
 
-        # 1. 提取所有订单标识，构建批量连接字符串
-        order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in rows]
-        batch_keys_newline = "\n".join(order_keys)
-        batch_keys_comma = ",".join(order_keys)
+        # 获取分批大小，默认不限制（即全量），如用户配置为 50，则每 50 条切片分批循环执行
+        batch_size_raw = action_cfg.get("batch_size", 0)
+        try:
+            batch_size = int(batch_size_raw)
+        except Exception:
+            batch_size = 0
 
-        # 构建公共上下文变量
-        first_row = rows[0]
-        context = {k: (v if v is not None else "") for k, v in first_row.items()}
-        shop_name = first_row.get("店铺名称") or first_row.get("shopName") or ""
-        mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
-        context["责任人"] = mapping.get("user_name", "相关负责人")
-        
-        # 特殊注入批量订单号变量
-        context["批量订单号"] = batch_keys_newline
-        context["换行订单号"] = batch_keys_newline
-        context["逗号订单号"] = batch_keys_comma
-        context["订单号"] = batch_keys_newline
+        # 切分批次
+        if batch_size > 0:
+            chunks = [rows[i:i + batch_size] for i in range(0, len(rows), batch_size)]
+        else:
+            chunks = [rows]
 
         # 登录配置项
         login_url = action_cfg.get("login_url", "").strip()
@@ -488,67 +483,76 @@ class ActionHandler:
                         page.click(submit_selector)
                     page.wait_for_timeout(3000)
 
-                final_url = ActionHandler.safe_format(target_url, context)
-                logger.info(f"网页批量自动化：正在打开页面 -> {final_url} (含有 {len(rows)} 条批量单号)")
-                page.goto(final_url, timeout=30000)
-                page.wait_for_timeout(5000)
+                total_chunk_count = len(chunks)
+                chunk_logs = []
 
-                target_frame = page
-                for f in page.frames:
-                    if f.name == "iframeContent" or "private-amz" in f.url:
-                        target_frame = f
-                        logger.info(f"网页批量自动化：检测到内部 iframe [{f.name or f.url}]")
-                        break
+                for chunk_idx, chunk_rows in enumerate(chunks, start=1):
+                    # 1. 提取当前批次的所有订单标识
+                    chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
+                    batch_keys_newline = "\n".join(chunk_order_keys)
+                    batch_keys_comma = ",".join(chunk_order_keys)
 
-                step_logs = []
-                for idx, step in enumerate(steps, start=1):
-                    act_kind = step.get("action", "").lower()
-                    selector = ActionHandler.safe_format(step.get("selector", ""), context)
-                    value = ActionHandler.safe_format(step.get("value", ""), context)
+                    first_row = chunk_rows[0]
+                    context = {k: (v if v is not None else "") for k, v in first_row.items()}
+                    shop_name = first_row.get("店铺名称") or first_row.get("shopName") or ""
+                    mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
+                    context["责任人"] = mapping.get("user_name", "相关负责人")
+                    
+                    context["批量订单号"] = batch_keys_newline
+                    context["换行订单号"] = batch_keys_newline
+                    context["逗号订单号"] = batch_keys_comma
+                    context["订单号"] = batch_keys_newline
 
-                    if act_kind in ("fill", "type"):
-                        log_msg = f"步骤 {idx}: 批量填充选择器 [{selector}] ({len(order_keys)} 条单号)"
-                        logger.info(log_msg)
-                        step_logs.append(log_msg)
-                        target_frame.fill(selector, value)
-                    elif act_kind == "click":
-                        log_msg = f"步骤 {idx}: 点击 [{selector}]"
-                        logger.info(log_msg)
-                        step_logs.append(log_msg)
-                        try:
-                            target_frame.click(selector, timeout=5000)
-                        except Exception as click_err:
-                            logger.warning(f"选择器 [{selector}] 标准点击未成功，尝试 JS 触发: {click_err}")
-                            target_frame.evaluate(f'''(sel) => {{
-                                let el = document.querySelector(sel);
-                                if (el) el.click();
-                            }}''', selector)
-                        page.wait_for_timeout(2000)
-                    elif act_kind == "dblclick":
-                        log_msg = f"步骤 {idx}: 双击 [{selector}]"
-                        logger.info(log_msg)
-                        step_logs.append(log_msg)
-                        try:
-                            target_frame.dblclick(selector, timeout=5000)
-                        except Exception as click_err:
-                            logger.warning(f"选择器 [{selector}] 标准双击未成功，尝试 JS 触发: {click_err}")
-                            target_frame.evaluate(f'''(sel) => {{
-                                let el = document.querySelector(sel);
-                                if (el) {{
-                                    let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
-                                    el.dispatchEvent(evt);
-                                }}
-                            }}''', selector)
-                        page.wait_for_timeout(2000)
-                    elif act_kind == "wait":
-                        wait_ms = int(value) if str(value).isdigit() else 2000
-                        page.wait_for_timeout(wait_ms)
+                    final_url = ActionHandler.safe_format(target_url, context)
+                    logger.info(f"网页批量自动化：执行第 {chunk_idx}/{total_chunk_count} 批次 -> {final_url} (本批包含 {len(chunk_rows)} 条单号)")
+                    page.goto(final_url, timeout=30000)
+                    page.wait_for_timeout(3000)
+
+                    target_frame = page
+                    for f in page.frames:
+                        if f.name == "iframeContent" or "private-amz" in f.url:
+                            target_frame = f
+                            break
+
+                    for idx, step in enumerate(steps, start=1):
+                        act_kind = step.get("action", "").lower()
+                        selector = ActionHandler.safe_format(step.get("selector", ""), context)
+                        value = ActionHandler.safe_format(step.get("value", ""), context)
+
+                        if act_kind in ("fill", "type"):
+                            target_frame.fill(selector, value)
+                        elif act_kind == "click":
+                            try:
+                                target_frame.click(selector, timeout=5000)
+                            except Exception:
+                                target_frame.evaluate(f'''(sel) => {{
+                                    let el = document.querySelector(sel);
+                                    if (el) el.click();
+                                }}''', selector)
+                            page.wait_for_timeout(2000)
+                        elif act_kind == "dblclick":
+                            try:
+                                target_frame.dblclick(selector, timeout=5000)
+                            except Exception:
+                                target_frame.evaluate(f'''(sel) => {{
+                                    let el = document.querySelector(sel);
+                                    if (el) {{
+                                        let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
+                                        el.dispatchEvent(evt);
+                                    }}
+                                }}''', selector)
+                            page.wait_for_timeout(2000)
+                        elif act_kind == "wait":
+                            wait_ms = int(value) if str(value).isdigit() else 2000
+                            page.wait_for_timeout(wait_ms)
+
+                    chunk_logs.append(f"批次{chunk_idx}: {len(chunk_rows)}条完成")
 
                 browser.close()
-                detail_msg = f"网页批量自动化成功处理 {len(rows)} 条订单"
+                detail_msg = f"网页批量自动化成功处理共 {len(rows)} 条订单 (分为 {total_chunk_count} 批次)"
                 return True, detail_msg
         except ImportError:
-            return True, f"模拟网页批量自动化触发 (包含 {len(rows)} 条单号)"
+            return True, f"模拟网页批量分批自动化触发 (共 {len(rows)} 条单号，分为 {len(chunks)} 批)"
         except Exception as e:
             msg = f"网页批量自动化执行异常: {e}"
             logger.error(msg)
