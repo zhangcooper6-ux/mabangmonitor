@@ -524,6 +524,22 @@ class ActionHandler:
                                 if (el) el.click();
                             }}''', selector)
                         page.wait_for_timeout(2000)
+                    elif act_kind == "dblclick":
+                        log_msg = f"步骤 {idx}: 双击 [{selector}]"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        try:
+                            target_frame.dblclick(selector, timeout=5000)
+                        except Exception as click_err:
+                            logger.warning(f"选择器 [{selector}] 标准双击未成功，尝试 JS 触发: {click_err}")
+                            target_frame.evaluate(f'''(sel) => {{
+                                let el = document.querySelector(sel);
+                                if (el) {{
+                                    let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
+                                    el.dispatchEvent(evt);
+                                }}
+                            }}''', selector)
+                        page.wait_for_timeout(2000)
                     elif act_kind == "wait":
                         wait_ms = int(value) if str(value).isdigit() else 2000
                         page.wait_for_timeout(wait_ms)
@@ -630,6 +646,22 @@ class ActionHandler:
                             }}''', selector)
                             if not js_clicked:
                                 raise Exception(f"无法定位到可点击的元素: {selector}")
+                        page.wait_for_timeout(2000)
+                    elif act_kind == "dblclick":
+                        log_msg = f"步骤 {idx}: 双击选择器元素 [{selector}]"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        try:
+                            target_frame.dblclick(selector, timeout=5000)
+                        except Exception as click_err:
+                            logger.warning(f"选择器 [{selector}] 标准双击未成功，尝试 JS 强行触发: {click_err}")
+                            target_frame.evaluate(f'''(sel) => {{
+                                let el = document.querySelector(sel);
+                                if (el) {{
+                                    let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
+                                    el.dispatchEvent(evt);
+                                }}
+                            }}''', selector)
                         page.wait_for_timeout(2000)
                     elif act_kind == "check":
                         log_msg = f"步骤 {idx}: 勾选选择器元素 [{selector}]"

@@ -388,8 +388,9 @@
                 <el-button type="primary" link size="small" @click="addStep(act)">+ 增加操作步骤</el-button>
               </div>
               <div v-for="(step, sIdx) in (act.steps || [])" :key="sIdx" class="flex items-center space-x-2 mb-2 bg-white p-2 border rounded">
-                <el-select v-model="step.action" size="small" style="width: 130px">
+                <el-select v-model="step.action" size="small" style="width: 140px">
                   <el-option label="🖱️ 点击 (click)" value="click"></el-option>
+                  <el-option label="🖱️🖱️ 双击 (dblclick)" value="dblclick"></el-option>
                   <el-option label="✍️ 输入 (fill)" value="fill"></el-option>
                   <el-option label="☑️ 勾选 (check)" value="check"></el-option>
                   <el-option label="🔽 下拉选择 (select)" value="select"></el-option>
