@@ -479,10 +479,12 @@
         <el-form-item label="订单标识(单号)" required>
           <el-input v-model="addDedupForm.order_key" placeholder="输入订单号，如 202608140001"></el-input>
         </el-form-item>
-      </form>
+      </el-form>
       <template #footer>
-        <el-button @click="addDedupModalVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitAddDedup">确认添加防重</el-button>
+        <div class="dialog-footer flex justify-end space-x-2">
+          <el-button @click="addDedupModalVisible = false">取消</el-button>
+          <el-button type="primary" @click="submitAddDedup">确认添加防重</el-button>
+        </div>
       </template>
     </el-dialog>
 
