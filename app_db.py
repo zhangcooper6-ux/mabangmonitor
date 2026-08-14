@@ -56,7 +56,7 @@ def init_db():
         status TEXT NOT NULL,
         action_type TEXT,
         detail TEXT,
-        executed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        executed_at DATETIME DEFAULT (datetime('now', 'localtime'))
     )
     """)
 

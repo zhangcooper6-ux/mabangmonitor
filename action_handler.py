@@ -28,8 +28,8 @@ class ActionHandler:
             conn = get_db()
             cursor = conn.cursor()
             cursor.execute("""
-            INSERT INTO execution_logs (scenario_name, order_key, status, action_type, detail)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO execution_logs (scenario_name, order_key, status, action_type, detail, executed_at)
+            VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))
             """, (scenario_name, order_key, status, action_type, detail))
             conn.commit()
             conn.close()
