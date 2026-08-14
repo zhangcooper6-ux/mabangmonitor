@@ -77,12 +77,13 @@ class OrderMonitorEngine:
                     self.dedup_manager.mark_processed(name, order_key)
                     processed_count += 1
         else:
-            # 模式 B: 批量汇总模式 (飞书卡片批量 + API 逐单)
+            # 模式 B: 批量汇总模式 (飞书卡片批量 + API/网页自动化逐单)
             logger.info(f">> [批量汇总模式] 触发场景 [{name}] {len(unprocessed)} 条订单打包处理...")
             unprocessed_rows = [item[1] for item in unprocessed]
 
             feishu_actions = [a for a in actions if a.get("type", "").lower() == "feishu"]
-            api_actions = [a for a in actions if a.get("type", "").lower() == "api"]
+            # 非飞书类的动作（API、web_automation等）均按单号逐笔触发
+            other_actions = [a for a in actions if a.get("type", "").lower() != "feishu"]
 
             # 1. 优先处理飞书批量汇总
             feishu_success = True
@@ -92,23 +93,23 @@ class OrderMonitorEngine:
                     if not res:
                         feishu_success = False
 
-            # 2. 逐单处理 API Action，并实现对 API 调用成功的单号实时标记防重
+            # 2. 逐单处理非飞书 Action (API / web_automation)，并实时记录防重
             for order_key, row in unprocessed:
-                order_api_success = True
-                if api_actions:
-                    for action in api_actions:
+                other_success = True
+                if other_actions:
+                    for action in other_actions:
                         success = ActionHandler.execute(action, row, scenario_name=name, order_key=order_key)
                         if not success:
-                            order_api_success = False
+                            other_success = False
 
-                # 如果没有飞书 Action，则以 API 执行结果防重；如果有飞书 Action，在没有 API Action 时只要飞书成功即标记防重
+                # 防重依据判定：有飞书看飞书与其它Action；无飞书只看其它Action
                 if feishu_actions:
-                    if api_actions:
-                        is_final_success = feishu_success and order_api_success
+                    if other_actions:
+                        is_final_success = feishu_success and other_success
                     else:
                         is_final_success = feishu_success
                 else:
-                    is_final_success = order_api_success
+                    is_final_success = other_success
 
                 if is_final_success:
                     self.dedup_manager.mark_processed(name, order_key)

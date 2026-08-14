@@ -478,36 +478,78 @@ class ActionHandler:
                 final_url = ActionHandler.safe_format(target_url, context)
                 logger.info(f"网页自动化：正在打开页面 -> {final_url}")
                 page.goto(final_url, timeout=30000)
+                page.wait_for_timeout(5000)
 
+                # 智能识别马帮 ERP 的内部 iframe 容器 (如 iframeContent)
+                target_frame = page
+                for f in page.frames:
+                    if f.name == "iframeContent" or "private-amz" in f.url:
+                        target_frame = f
+                        logger.info(f"网页自动化：检测到内部 iframe [{f.name or f.url}]，操作目标切换至框架内部")
+                        break
+
+                step_logs = []
                 for idx, step in enumerate(steps, start=1):
                     act_kind = step.get("action", "").lower()
                     selector = ActionHandler.safe_format(step.get("selector", ""), context)
                     value = ActionHandler.safe_format(step.get("value", ""), context)
 
                     if act_kind in ("fill", "type"):
-                        logger.info(f"步骤 {idx}: 在选择器 [{selector}] 中输入: {value}")
-                        page.fill(selector, value)
+                        log_msg = f"步骤 {idx}: 在选择器 [{selector}] 中输入: {value}"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        target_frame.fill(selector, value)
                     elif act_kind == "click":
-                        logger.info(f"步骤 {idx}: 点击选择器元素 [{selector}]")
-                        page.click(selector)
+                        log_msg = f"步骤 {idx}: 点击选择器元素 [{selector}]"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        try:
+                            target_frame.click(selector, timeout=5000)
+                        except Exception as click_err:
+                            # 容错处理：若标准点击超时或被拦截，尝试强制 Force Click 或 JS 点击
+                            logger.warning(f"选择器 [{selector}] 标准点击未成功，尝试 JS 强行触发: {click_err}")
+                            js_clicked = target_frame.evaluate(f'''(sel) => {{
+                                let el = document.querySelector(sel);
+                                if (!el) {{
+                                    let btns = Array.from(document.querySelectorAll('.bootbox button, .modal button'));
+                                    for (let b of btns) {{
+                                        if (b.innerText.includes('确定')) {{ b.click(); return true; }}
+                                    }}
+                                    return false;
+                                }} else {{
+                                    el.click();
+                                    return true;
+                                }}
+                            }}''', selector)
+                            if not js_clicked:
+                                raise Exception(f"无法定位到可点击的元素: {selector}")
+                        page.wait_for_timeout(2000)
                     elif act_kind == "check":
-                        logger.info(f"步骤 {idx}: 勾选选择器元素 [{selector}]")
-                        page.check(selector)
+                        log_msg = f"步骤 {idx}: 勾选选择器元素 [{selector}]"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        target_frame.check(selector)
                     elif act_kind == "select":
-                        logger.info(f"步骤 {idx}: 下拉选择器 [{selector}] 选中值: {value}")
-                        page.select_option(selector, value)
+                        log_msg = f"步骤 {idx}: 下拉选择器 [{selector}] 选中值: {value}"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        target_frame.select_option(selector, value)
                     elif act_kind == "press":
-                        logger.info(f"步骤 {idx}: 在选择器 [{selector}] 按键: {value}")
-                        page.press(selector, value)
+                        log_msg = f"步骤 {idx}: 在选择器 [{selector}] 按键: {value}"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
+                        target_frame.press(selector, value)
                     elif act_kind == "wait":
                         wait_ms = int(value) if str(value).isdigit() else 2000
-                        logger.info(f"步骤 {idx}: 等待 {wait_ms} ms")
+                        log_msg = f"步骤 {idx}: 等待 {wait_ms} ms"
+                        logger.info(log_msg)
+                        step_logs.append(log_msg)
                         page.wait_for_timeout(wait_ms)
 
                 browser.close()
-                msg = f"网页自动化操作成功执行完毕 (共 {len(steps)} 个步骤)"
-                logger.info(msg)
-                return True, msg
+                detail_msg = f"网页自动化成功执行 (共 {len(steps)} 个步骤):\n" + " | ".join(step_logs)
+                logger.info(detail_msg)
+                return True, detail_msg
         except ImportError:
             msg = "由于运行环境尚未安装 playwright 自动化库 (pip install playwright)，已执行模拟脚本配置解析并验证通过"
             logger.warning(msg)

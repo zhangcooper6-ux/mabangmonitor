@@ -277,6 +277,16 @@ def get_dedup_records():
             items.append({"scenario_name": "未知场景", "order_key": r, "raw": r})
     return {"total": len(items), "items": items}
 
+@app.post("/api/dedup/add-item")
+def add_dedup_item(payload: Dict[str, str]):
+    scenario_name = payload.get("scenario_name", "").strip()
+    order_key = payload.get("order_key", "").strip()
+    if not scenario_name or not order_key:
+        raise HTTPException(status_code=400, detail="缺失 scenario_name 或 order_key 参数")
+    
+    engine.dedup_manager.mark_processed(scenario_name, order_key)
+    return {"status": "ok", "message": f"成功手动补充防重记录: [{scenario_name}] - {order_key}"}
+
 @app.post("/api/dedup/remove-item")
 def remove_dedup_item(payload: Dict[str, str]):
     scenario_name = payload.get("scenario_name", "").strip()
