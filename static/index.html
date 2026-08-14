@@ -15,10 +15,11 @@
     body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
     .sql-code { font-family: "Courier New", Courier, monospace; font-size: 13px; line-height: 1.5; }
     .scenario-dialog .el-dialog__body { padding-top: 10px; padding-bottom: 10px; }
+    [v-cloak] { display: none !important; }
   </style>
 </head>
 <body>
-  <div id="app" class="min-h-screen flex flex-col">
+  <div id="app" class="min-h-screen flex flex-col" v-cloak>
     <!-- 顶部 Header -->
     <header class="bg-indigo-700 text-white shadow-md px-6 py-4 flex justify-between items-center">
       <div class="flex items-center space-x-3">
@@ -48,28 +49,28 @@
         <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-indigo-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">已配置场景数</div>
-            <div class="text-xl font-bold text-gray-800 mt-0.5">{{ scenarios.length }}</div>
+            <div class="text-xl font-bold text-gray-800 mt-0.5" v-text="scenarios ? scenarios.length : 0"></div>
           </div>
           <div class="p-2 bg-indigo-50 text-indigo-600 rounded-full text-lg">📋</div>
         </div>
         <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-green-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">绑定店铺责任人</div>
-            <div class="text-xl font-bold text-green-600 mt-0.5">{{ shopMappings.length }}</div>
+            <div class="text-xl font-bold text-green-600 mt-0.5" v-text="shopMappings ? shopMappings.length : 0"></div>
           </div>
           <div class="p-2 bg-green-50 text-green-600 rounded-full text-lg">👤</div>
         </div>
         <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-amber-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">已防重已处理单量</div>
-            <div class="text-xl font-bold text-amber-600 mt-0.5">{{ dedupCount }}</div>
+            <div class="text-xl font-bold text-amber-600 mt-0.5" v-text="dedupCount || 0"></div>
           </div>
           <div class="p-2 bg-amber-50 text-amber-600 rounded-full text-lg">🛡️</div>
         </div>
         <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-blue-500">
           <div>
             <div class="text-xs text-gray-500 font-semibold uppercase">数据库主机</div>
-            <div class="text-base font-bold text-blue-600 mt-0.5 truncate max-w-[180px]">{{ mysqlConfig.host }}:{{ mysqlConfig.port }}</div>
+            <div class="text-base font-bold text-blue-600 mt-0.5 truncate max-w-[180px]" v-text="(mysqlConfig.host || '127.0.0.1') + ':' + (mysqlConfig.port || 3306)"></div>
           </div>
           <div class="p-2 bg-blue-50 text-blue-600 rounded-full text-lg">🗄️</div>
         </div>
