@@ -831,15 +831,35 @@
         };
 
         const clearDedup = async () => {
-          if (confirm('确定要清空全部防重标记库吗？清空后所有场景已处理过的订单再次被查出时都将重新触发。')) {
-            await axios.post('/api/dedup/clear');
-            ElementPlus.ElMessage.success('已清空全部防重库');
-            fetchDedup();
-          }
+          ElementPlus.ElMessageBox.confirm(
+            '确定要清空全部防重标记库吗？清空后所有场景已处理过的订单再次被查出时都将重新触发。',
+            '警告',
+            {
+              confirmButtonText: '确定',
+              cancelButtonText: '取消',
+              type: 'warning',
+            }
+          ).then(async () => {
+            try {
+              await axios.post('/api/dedup/clear');
+              ElementPlus.ElMessage.success('已清空全部防重库');
+              fetchDedup();
+            } catch(e) {
+              ElementPlus.ElMessage.error('清空防重库失败');
+            }
+          }).catch(() => {});
         };
 
         const removeSingleDedup = async (item) => {
-          if (confirm(`确定删除场景 [${item.scenario_name}] 下单号 [${item.order_key}] 的防重记录吗？`)) {
+          ElementPlus.ElMessageBox.confirm(
+            `确定删除场景 [${item.scenario_name}] 下单号 [${item.order_key}] 的防重记录吗？`,
+            '提示',
+            {
+              confirmButtonText: '确定',
+              cancelButtonText: '取消',
+              type: 'warning',
+            }
+          ).then(async () => {
             try {
               await axios.post('/api/dedup/remove-item', { scenario_name: item.scenario_name, order_key: item.order_key });
               ElementPlus.ElMessage.success('已成功删除该条防重记录');
@@ -847,12 +867,20 @@
             } catch(e) {
               ElementPlus.ElMessage.error('删除防重记录失败');
             }
-          }
+          }).catch(() => {});
         };
 
         const clearScenarioDedup = async () => {
           if (!dedupFilterScenario.value) return;
-          if (confirm(`确定清空场景 [${dedupFilterScenario.value}] 下的所有防重记录吗？`)) {
+          ElementPlus.ElMessageBox.confirm(
+            `确定清空场景 [${dedupFilterScenario.value}] 下的所有防重记录吗？`,
+            '警告',
+            {
+              confirmButtonText: '确定',
+              cancelButtonText: '取消',
+              type: 'warning',
+            }
+          ).then(async () => {
             try {
               const res = await axios.post('/api/dedup/remove-scenario', { scenario_name: dedupFilterScenario.value });
               ElementPlus.ElMessage.success(res.data.message);
@@ -860,7 +888,7 @@
             } catch(e) {
               ElementPlus.ElMessage.error('清空场景防重记录失败');
             }
-          }
+          }).catch(() => {});
         };
 
         onMounted(() => {

@@ -401,8 +401,7 @@ def remove_dedup_scenario(payload: Dict[str, str]):
 
 @app.post("/api/dedup/clear")
 def clear_dedup_records():
-    engine.dedup_manager.processed_keys.clear()
-    engine.dedup_manager._save()
+    engine.dedup_manager.clear_all()
     return {"status": "ok", "message": "防重纪录库已清空"}
 
 # 静态 UI 文件挂载

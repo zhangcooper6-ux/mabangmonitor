@@ -68,6 +68,12 @@ class DedupManager:
             return True
         return False
 
+    def clear_all(self):
+        """清空所有防重记录"""
+        self.processed_keys.clear()
+        self.processed_records.clear()
+        self._save()
+
     def remove_scenario_records(self, scenario_name: str) -> int:
         """清空指定场景下的所有防重记录"""
         to_remove = [k for k in self.processed_keys if k.startswith(f"{scenario_name}:")]
