@@ -192,6 +192,7 @@
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
               </div>
               <div class="space-x-2">
+                <el-button type="primary" size="small" icon="Plus" @click="openAddDedupModal">手动添加防重</el-button>
                 <el-button type="info" size="small" plain @click="fetchDedup">刷新记录</el-button>
                 <el-button type="danger" size="small" plain @click="clearDedup">清空全部防重记录</el-button>
               </div>
@@ -467,6 +468,24 @@
       </template>
     </el-dialog>
 
+    <!-- 手动添加防重记录 Modal -->
+    <el-dialog v-model="addDedupModalVisible" title="🛡️ 手动补充防重记录" width="500px">
+      <el-form :model="addDedupForm" label-width="110px">
+        <el-form-item label="选择监控场景" required>
+          <el-select v-model="addDedupForm.scenario_name" placeholder="选择归属场景" class="w-full">
+            <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+          </select>
+        </el-form-item>
+        <el-form-item label="订单标识(单号)" required>
+          <el-input v-model="addDedupForm.order_key" placeholder="输入订单号，如 202608140001"></el-input>
+        </el-form-item>
+      </form>
+      <template #footer>
+        <el-button @click="addDedupModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitAddDedup">确认添加防重</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 
   <script>
@@ -499,6 +518,35 @@
         const scenarioModalVisible = ref(false);
         const configModalVisible = ref(false);
         const shopModalVisible = ref(false);
+        const addDedupModalVisible = ref(false);
+
+        const addDedupForm = ref({
+          scenario_name: '',
+          order_key: ''
+        });
+
+        const openAddDedupModal = () => {
+          addDedupForm.value = {
+            scenario_name: dedupFilterScenario.value || (scenarios.value.length ? scenarios.value[0].name : ''),
+            order_key: ''
+          };
+          addDedupModalVisible.value = true;
+        };
+
+        const submitAddDedup = async () => {
+          if (!addDedupForm.value.scenario_name || !addDedupForm.value.order_key) {
+            ElementPlus.ElMessage.warning('场景名称与订单单号不能为空');
+            return;
+          }
+          try {
+            await axios.post('/api/dedup/add-item', addDedupForm.value);
+            ElementPlus.ElMessage.success('成功补充防重记录');
+            addDedupModalVisible.value = false;
+            fetchDedup();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '添加防重记录失败');
+          }
+        };
 
         const runningAll = ref(false);
         const testingSQL = ref(false);
@@ -794,6 +842,10 @@
           scenarioModalVisible,
           configModalVisible,
           shopModalVisible,
+          addDedupModalVisible,
+          addDedupForm,
+          openAddDedupModal,
+          submitAddDedup,
           runningAll,
           testingSQL,
           sqlTestResult,
