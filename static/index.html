@@ -118,10 +118,11 @@
                   <el-switch v-model="scope.row.enabled" :active-value="1" :inactive-value="0" @change="toggleScenario(scope.row)"></el-switch>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="230" align="center">
+              <el-table-column label="操作" width="260" align="center">
                 <template #default="scope">
                   <el-button size="small" type="primary" link @click="runSingleScenario(scope.row)">试运行</el-button>
                   <el-button size="small" type="primary" link @click="openScenarioModal(scope.row)">编辑</el-button>
+                  <el-button size="small" type="success" link @click="copyScenario(scope.row)">复制</el-button>
                   <el-button size="small" type="danger" link @click="deleteScenario(scope.row)">删除</el-button>
                 </template>
               </el-table-column>
@@ -687,7 +688,14 @@
           scenarioModalVisible.value = true;
         };
 
-        const openShopModal = () => {
+        const copyScenario = (sc) => {
+          sqlTestResult.value = null;
+          const copyData = JSON.parse(JSON.stringify(sc));
+          copyData.id = null; // 清空主键，标示为新建
+          copyData.name = `${sc.name}_副本`;
+          editForm.value = copyData;
+          scenarioModalVisible.value = true;
+        };
           activeTab.value = 'shops';
         };
 
@@ -933,6 +941,7 @@
           editForm,
           shopEditForm,
           openScenarioModal,
+          copyScenario,
           openShopModal,
           openShopEditModal,
           saveShopMapping,
