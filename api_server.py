@@ -278,14 +278,29 @@ def get_dedup_records():
     return {"total": len(items), "items": items}
 
 @app.post("/api/dedup/add-item")
-def add_dedup_item(payload: Dict[str, str]):
-    scenario_name = payload.get("scenario_name", "").strip()
-    order_key = payload.get("order_key", "").strip()
-    if not scenario_name or not order_key:
+def add_dedup_item(payload: Dict[str, Any]):
+    scenario_name = str(payload.get("scenario_name", "")).strip()
+    order_key_raw = payload.get("order_key") or payload.get("order_keys")
+    if not scenario_name or not order_key_raw:
         raise HTTPException(status_code=400, detail="缺失 scenario_name 或 order_key 参数")
     
-    engine.dedup_manager.mark_processed(scenario_name, order_key)
-    return {"status": "ok", "message": f"成功手动补充防重记录: [{scenario_name}] - {order_key}"}
+    # 支持单号数组或使用换行、逗号、分号分隔的批量单号字符串
+    if isinstance(order_key_raw, list):
+        raw_keys = [str(k).strip() for k in order_key_raw if str(k).strip()]
+    else:
+        # 正则或拆分换行、逗号、分号、空格
+        import re
+        raw_keys = [k.strip() for k in re.split(r'[\r\n,;\s]+', str(order_key_raw)) if k.strip()]
+    
+    if not raw_keys:
+        raise HTTPException(status_code=400, detail="未提取到有效的订单单号")
+
+    added_count = 0
+    for key in raw_keys:
+        engine.dedup_manager.mark_processed(scenario_name, key)
+        added_count += 1
+
+    return {"status": "ok", "message": f"成功为场景 [{scenario_name}] 批量添加 {added_count} 条防重记录", "count": added_count}
 
 @app.post("/api/dedup/remove-item")
 def remove_dedup_item(payload: Dict[str, str]):

@@ -469,7 +469,7 @@
     </el-dialog>
 
     <!-- 手动添加防重记录 Modal -->
-    <el-dialog v-model="addDedupModalVisible" title="🛡️ 手动补充防重记录" width="500px">
+    <el-dialog v-model="addDedupModalVisible" title="🛡️ 批量补充防重记录" width="550px">
       <el-form :model="addDedupForm" label-width="110px">
         <el-form-item label="选择监控场景" required>
           <el-select v-model="addDedupForm.scenario_name" placeholder="选择归属场景" class="w-full">
@@ -477,13 +477,19 @@
           </select>
         </el-form-item>
         <el-form-item label="订单标识(单号)" required>
-          <el-input v-model="addDedupForm.order_key" placeholder="输入订单号，如 202608140001"></el-input>
+          <el-input 
+            type="textarea" 
+            :rows="6" 
+            v-model="addDedupForm.order_key" 
+            placeholder="支持输入单个或多个订单号（多单号可通过换行、逗号或空格分隔）&#10;例：&#10;202608140001&#10;202608140002&#10;202608140003">
+          </el-input>
+          <div class="text-xs text-gray-400 mt-1">💡 可粘贴多行单号，系统将自动识别并批量标记防重。</div>
         </el-form-item>
       </el-form>
       <template #footer>
         <div class="dialog-footer flex justify-end space-x-2">
           <el-button @click="addDedupModalVisible = false">取消</el-button>
-          <el-button type="primary" @click="submitAddDedup">确认添加防重</el-button>
+          <el-button type="primary" @click="submitAddDedup">确认批量添加防重</el-button>
         </div>
       </template>
     </el-dialog>
@@ -541,8 +547,8 @@
             return;
           }
           try {
-            await axios.post('/api/dedup/add-item', addDedupForm.value);
-            ElementPlus.ElMessage.success('成功补充防重记录');
+            const res = await axios.post('/api/dedup/add-item', addDedupForm.value);
+            ElementPlus.ElMessage.success(res.data.message || '成功批量补充防重记录');
             addDedupModalVisible.value = false;
             fetchDedup();
           } catch(e) {
