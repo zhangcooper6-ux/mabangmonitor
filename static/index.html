@@ -190,6 +190,7 @@
                 </el-select>
                 <el-input v-model="dedupSearchKey" placeholder="搜索单号、店铺或责任人..." size="small" clearable class="w-56"></el-input>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
+                <span class="text-xs text-gray-500 font-medium pl-2">显示 {{ filteredDedupItems.length }} / {{ dedupCount }} 条记录</span>
               </div>
               <div class="space-x-2">
                 <el-button type="success" size="small" icon="Download" plain @click="exportDedupRecords">导出 Excel</el-button>
