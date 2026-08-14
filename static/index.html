@@ -294,6 +294,7 @@
               <el-select v-model="act.type" size="small" class="w-full">
                 <el-option label="发送飞书提醒 (feishu)" value="feishu"></el-option>
                 <el-option label="调用第三方 API (api)" value="api"></el-option>
+                <el-option label="🌐 模拟网页界面操作 (web_automation)" value="web_automation"></el-option>
               </el-select>
             </div>
             <div v-if="act.type === 'feishu'">
@@ -321,7 +322,31 @@
             </div>
           </div>
 
-          <!-- API 专属设置 -->
+          <!-- 网页界面自动化专属设置 -->
+          <div v-if="act.type === 'web_automation'" class="space-y-3 bg-indigo-50/50 p-3 rounded border border-indigo-100">
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">目标 ERP / 系统操作 URL (支持 {订单号} 变量)</label>
+              <el-input v-model="act.target_url" size="small" placeholder="https://erp.example.com/orders/detail?orderId={订单号}"></el-input>
+            </div>
+            
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label class="text-xs font-semibold text-gray-700">自动操作指令步骤清单</label>
+                <el-button type="primary" link size="small" @click="addStep(act)">+ 增加操作步骤</el-button>
+              </div>
+              <div v-for="(step, sIdx) in (act.steps || [])" :key="sIdx" class="flex items-center space-x-2 mb-2 bg-white p-2 border rounded">
+                <el-select v-model="step.action" size="small" style="width: 120px">
+                  <el-option label="🖱️ 点击 (click)" value="click"></el-option>
+                  <el-option label="✍️ 输入 (fill)" value="fill"></el-option>
+                  <el-option label="⏳ 等待 (wait)" value="wait"></el-option>
+                </el-select>
+                <el-input v-model="step.selector" size="small" placeholder="CSS选择器/ID，如: #btn-intercept 或 .submit-btn"></el-input>
+                <el-input v-if="step.action !== 'click'" v-model="step.value" size="small" placeholder="输入值/等待毫秒数(例: {订单号} 或 2000)"></el-input>
+                <el-button type="danger" link size="small" @click="removeStep(act, sIdx)">✕</el-button>
+              </div>
+              <div v-if="!act.steps || act.steps.length === 0" class="text-xs text-gray-400 italic">暂无步骤，点击右上方增加指令</div>
+            </div>
+          </div>
           <div v-if="act.type === 'api'" class="space-y-2">
             <div class="flex items-center space-x-2 mb-2 bg-blue-50 p-2 rounded border border-blue-100">
               <el-checkbox v-model="act.mabang_enabled">使用马帮 OpenAPI v2 接口协议 (自动计算 HMAC-SHA256 签名)</el-checkbox>
@@ -571,12 +596,22 @@
             type: 'feishu',
             webhook_url: '',
             title: '监控告警提醒',
-            template: '订单号: {订单号}\n责任人: <at user_id="{feishu_user_id}">{责任人}</at>'
+            template: '订单号: {订单号}\n责任人: <at user_id="{feishu_user_id}">{责任人}</at>',
+            steps: []
           });
         };
 
         const removeAction = (idx) => {
           editForm.value.actions.splice(idx, 1);
+        };
+
+        const addStep = (act) => {
+          if (!act.steps) act.steps = [];
+          act.steps.push({ action: 'click', selector: '', value: '' });
+        };
+
+        const removeStep = (act, sIdx) => {
+          if (act.steps) act.steps.splice(sIdx, 1);
         };
 
         const testSQL = async () => {
@@ -735,6 +770,8 @@
           deleteShopMapping,
           addAction,
           removeAction,
+          addStep,
+          removeStep,
           testSQL,
           saveScenario,
           toggleScenario,
