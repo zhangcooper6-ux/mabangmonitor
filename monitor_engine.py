@@ -74,7 +74,9 @@ class OrderMonitorEngine:
                         all_success = False
                 # 该订单所有 Action 执行成功，标记防重
                 if all_success:
-                    self.dedup_manager.mark_processed(name, order_key)
+                    shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
+                    user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
+                    self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name)
                     processed_count += 1
         else:
             # 模式 B: 批量汇总模式 (飞书卡片批量 + API/网页自动化逐单)
@@ -112,8 +114,10 @@ class OrderMonitorEngine:
                     is_final_success = other_success
 
                 if is_final_success:
-                    self.dedup_manager.mark_processed(name, order_key)
-                    processed_count += 1
+                        shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
+                        user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
+                        self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name)
+                        processed_count += 1
 
             if feishu_actions and feishu_success:
                 ActionHandler.log_execution(

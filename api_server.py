@@ -266,37 +266,81 @@ def get_execution_logs(limit: int = 100):
 
 @app.get("/api/dedup/records")
 def get_dedup_records():
+    from action_handler import ActionHandler
     engine.dedup_manager._load()
-    records = list(engine.dedup_manager.processed_keys)
+    records = dict(engine.dedup_manager.processed_records)
     items = []
-    for r in records:
-        if ":" in r:
-            parts = r.split(":", 1)
-            items.append({"scenario_name": parts[0], "order_key": parts[1], "raw": r})
-        else:
-            items.append({"scenario_name": "未知场景", "order_key": r, "raw": r})
-    return {"total": len(items), "items": items}
 
-@app.get("/api/dedup/export")
-def export_dedup_records(scenario_name: str = None, search_key: str = None):
-    from excel_exporter import ExcelExporter
-    engine.dedup_manager._load()
-    records = list(engine.dedup_manager.processed_keys)
-    rows = []
-    for r in records:
+    # 预先查询全量店铺映射，提高性能
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT shop_name, user_name FROM shop_user_mappings")
+    shop_map = {row["shop_name"]: row["user_name"] for row in cursor.fetchall()}
+    conn.close()
+
+    for r, info in records.items():
         if ":" in r:
             parts = r.split(":", 1)
             s_name, o_key = parts[0], parts[1]
         else:
             s_name, o_key = "未知场景", r
 
+        shop_name = info.get("shop_name", "") if isinstance(info, dict) else ""
+        user_name = info.get("user_name", "") if isinstance(info, dict) else ""
+
+        # 如果防重记录中尚未关联责任人，尝试根据店铺名称自动匹配
+        if shop_name and not user_name:
+            user_name = shop_map.get(shop_name, "未绑定")
+        elif not shop_name:
+            shop_name = "-"
+            user_name = "-"
+
+        items.append({
+            "scenario_name": s_name, 
+            "order_key": o_key, 
+            "shop_name": shop_name,
+            "user_name": user_name,
+            "raw": r
+        })
+    return {"total": len(items), "items": items}
+
+@app.get("/api/dedup/export")
+def export_dedup_records(scenario_name: str = None, search_key: str = None):
+    from excel_exporter import ExcelExporter
+    engine.dedup_manager._load()
+    records = dict(engine.dedup_manager.processed_records)
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT shop_name, user_name FROM shop_user_mappings")
+    shop_map = {row["shop_name"]: row["user_name"] for row in cursor.fetchall()}
+    conn.close()
+
+    rows = []
+    for r, info in records.items():
+        if ":" in r:
+            parts = r.split(":", 1)
+            s_name, o_key = parts[0], parts[1]
+        else:
+            s_name, o_key = "未知场景", r
+
+        shop_name = info.get("shop_name", "") if isinstance(info, dict) else ""
+        user_name = info.get("user_name", "") if isinstance(info, dict) else ""
+        if shop_name and not user_name:
+            user_name = shop_map.get(shop_name, "未绑定")
+
         # 筛选逻辑
         if scenario_name and s_name != scenario_name:
             continue
-        if search_key and search_key.lower() not in o_key.lower():
+        if search_key and (search_key.lower() not in o_key.lower() and search_key.lower() not in shop_name.lower() and search_key.lower() not in user_name.lower()):
             continue
 
-        rows.append({"场景名称": s_name, "订单标识(单号)": o_key})
+        rows.append({
+            "场景名称": s_name, 
+            "订单标识(单号)": o_key,
+            "店铺名称": shop_name or "-",
+            "责任人": user_name or "-"
+        })
 
     if not rows:
         raise HTTPException(status_code=400, detail="暂无符合条件的防重记录可导出")

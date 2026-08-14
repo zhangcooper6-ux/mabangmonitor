@@ -188,7 +188,7 @@
                 <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
-                <el-input v-model="dedupSearchKey" placeholder="搜索订单单号..." size="small" clearable class="w-48"></el-input>
+                <el-input v-model="dedupSearchKey" placeholder="搜索单号、店铺或责任人..." size="small" clearable class="w-56"></el-input>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
               </div>
               <div class="space-x-2">
@@ -200,14 +200,25 @@
             </div>
 
             <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500">
-              <el-table-column label="场景名称" width="220">
+              <el-table-column label="场景名称" width="200">
                 <template #default="scope">
                   <span class="font-semibold text-gray-700">{{ scope.row.scenario_name }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="订单标识 (单号)" min-width="250">
+              <el-table-column label="订单标识 (单号)" min-width="200">
                 <template #default="scope">
                   <code class="bg-gray-100 px-2 py-1 rounded text-blue-700 font-mono text-xs">{{ scope.row.order_key }}</code>
+                </template>
+              </el-table-column>
+              <el-table-column label="店铺名称" width="180">
+                <template #default="scope">
+                  <span class="text-gray-800 font-medium">{{ scope.row.shop_name || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="责任人" width="140" align="center">
+                <template #default="scope">
+                  <el-tag v-if="scope.row.user_name && scope.row.user_name !== '未绑定' && scope.row.user_name !== '-'" type="success" size="small">{{ scope.row.user_name }}</el-tag>
+                  <el-tag v-else type="info" size="small">{{ scope.row.user_name || '-' }}</el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="操作" width="120" align="center">
@@ -518,8 +529,14 @@
             if (!item) return false;
             const scenarioName = item.scenario_name || '';
             const orderKey = item.order_key || (typeof item === 'string' ? item : '');
+            const shopName = item.shop_name || '';
+            const userName = item.user_name || '';
             const matchScenario = !dedupFilterScenario.value || scenarioName === dedupFilterScenario.value;
-            const matchKey = !dedupSearchKey.value || orderKey.toLowerCase().includes(dedupSearchKey.value.toLowerCase());
+            const searchVal = dedupSearchKey.value.toLowerCase();
+            const matchKey = !dedupSearchKey.value || 
+                             orderKey.toLowerCase().includes(searchVal) ||
+                             shopName.toLowerCase().includes(searchVal) ||
+                             userName.toLowerCase().includes(searchVal);
             return matchScenario && matchKey;
           });
         });
