@@ -470,6 +470,15 @@ class ActionHandler:
                     elif act_kind == "click":
                         logger.info(f"步骤 {idx}: 点击选择器元素 [{selector}]")
                         page.click(selector)
+                    elif act_kind == "check":
+                        logger.info(f"步骤 {idx}: 勾选选择器元素 [{selector}]")
+                        page.check(selector)
+                    elif act_kind == "select":
+                        logger.info(f"步骤 {idx}: 下拉选择器 [{selector}] 选中值: {value}")
+                        page.select_option(selector, value)
+                    elif act_kind == "press":
+                        logger.info(f"步骤 {idx}: 在选择器 [{selector}] 按键: {value}")
+                        page.press(selector, value)
                     elif act_kind == "wait":
                         wait_ms = int(value) if value.isdigit() else 2000
                         logger.info(f"步骤 {idx}: 等待 {wait_ms} ms")
