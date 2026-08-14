@@ -192,7 +192,8 @@
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
               </div>
               <div class="space-x-2">
-                <el-button type="primary" size="small" icon="Plus" @click="openAddDedupModal">手动添加防重</el-button>
+                <el-button type="success" size="small" icon="Download" plain @click="exportDedupRecords">导出 Excel</el-button>
+                <el-button type="primary" size="small" icon="Plus" @click="openAddDedupModal">批量添加防重</el-button>
                 <el-button type="info" size="small" plain @click="fetchDedup">刷新记录</el-button>
                 <el-button type="danger" size="small" plain @click="clearDedup">清空全部防重记录</el-button>
               </div>
@@ -541,6 +542,20 @@
           addDedupModalVisible.value = true;
         };
 
+        const exportDedupRecords = async () => {
+          try {
+            const params = {};
+            if (dedupFilterScenario.value) params.scenario_name = dedupFilterScenario.value;
+            if (dedupSearchKey.value) params.search_key = dedupSearchKey.value;
+            const res = await axios.get('/api/dedup/export', { params });
+            if (res.data && res.data.download_url) {
+              window.open(res.data.download_url, '_blank');
+              ElementPlus.ElMessage.success(`导出成功，共 ${res.data.total} 条防重记录`);
+            }
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '导出防重记录失败');
+          }
+        };
         const submitAddDedup = async () => {
           if (!addDedupForm.value.scenario_name || !addDedupForm.value.order_key) {
             ElementPlus.ElMessage.warning('场景名称与订单单号不能为空');
@@ -886,6 +901,7 @@
           filteredDedupItems,
           removeSingleDedup,
           clearScenarioDedup,
+          exportDedupRecords,
           fetchLogs
         };
       }

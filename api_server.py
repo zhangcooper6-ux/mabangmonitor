@@ -277,6 +277,37 @@ def get_dedup_records():
             items.append({"scenario_name": "未知场景", "order_key": r, "raw": r})
     return {"total": len(items), "items": items}
 
+@app.get("/api/dedup/export")
+def export_dedup_records(scenario_name: str = None, search_key: str = None):
+    from excel_exporter import ExcelExporter
+    engine.dedup_manager._load()
+    records = list(engine.dedup_manager.processed_keys)
+    rows = []
+    for r in records:
+        if ":" in r:
+            parts = r.split(":", 1)
+            s_name, o_key = parts[0], parts[1]
+        else:
+            s_name, o_key = "未知场景", r
+
+        # 筛选逻辑
+        if scenario_name and s_name != scenario_name:
+            continue
+        if search_key and search_key.lower() not in o_key.lower():
+            continue
+
+        rows.append({"场景名称": s_name, "订单标识(单号)": o_key})
+
+    if not rows:
+        raise HTTPException(status_code=400, detail="暂无符合条件的防重记录可导出")
+
+    target_name = scenario_name if scenario_name else "全部场景"
+    file_path, rel_url = ExcelExporter.generate_excel(f"防重订单记录_{target_name}", rows)
+    if not rel_url:
+        raise HTTPException(status_code=500, detail="生成 Excel 文件失败")
+
+    return {"status": "ok", "download_url": rel_url, "total": len(rows)}
+
 @app.post("/api/dedup/add-item")
 def add_dedup_item(payload: Dict[str, Any]):
     scenario_name = str(payload.get("scenario_name", "")).strip()
