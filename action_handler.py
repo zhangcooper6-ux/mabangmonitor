@@ -664,6 +664,37 @@ class ActionHandler:
                                     chunk_logs.append(f"批次{chunk_idx}: 异常拦截(实际勾选{checked_count}条>传入{target_count}条)，已终止(不标记防重)")
                                     chunk_skipped_or_failed = True
                                     break
+
+                                # 安全比对 3：如果实际勾选数量 < 传入单号数 (少选/少查情况粒度剔除)
+                                if checked_count < target_count:
+                                    warn_detail = f"⚠️ [少选警报] 第 {chunk_idx} 批次系统传入 {target_count} 条，但页面仅勾选到 {checked_count} 条 (少 {target_count - checked_count} 条)！"
+                                    logger.warning(warn_detail)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="WARNING", action_type="check_all_audit", detail=warn_detail)
+                                    
+                                    # 尝试获取页面上勾选行的单号文本，精准定位真正处理成功的单号，剔除未查到/未勾选的单号
+                                    try:
+                                        js_get_keys = '''(selectors) => {
+                                            const keys = [];
+                                            const cbs = document.querySelectorAll(selectors.row_checkbox + ':checked');
+                                            cbs.forEach(cb => {
+                                                const tr = cb.closest('tr') || cb.closest('li');
+                                                if (tr) {
+                                                    const text = tr.innerText || tr.textContent || '';
+                                                    keys.push(text);
+                                                }
+                                            });
+                                            return keys;
+                                        }'''
+                                        row_texts = curr_frame.evaluate(js_get_keys, {"row_checkbox": row_checkbox_selector})
+                                        for r in chunk_rows:
+                                            okey = str(r.get("单号") or r.get("orderId") or r.get("platformOrderId") or r.get("id") or "").strip()
+                                            # 如果该单号存在于页面勾选行的文本中，说明真正被勾选并处理了；否则标记为未成功执行
+                                            matched = any(okey in text for text in row_texts) if row_texts else False
+                                            if not matched:
+                                                r["_web_batch_failed"] = True
+                                                logger.warning(f"单号 [{okey}] 未在页面勾选行中匹配到，标记为未执行(不标记防重)！")
+                                    except Exception as ex_match:
+                                        logger.error(f"提取页面勾选单号失败: {ex_match}")
                             else:
                                 # 普通点击步骤：检查元素是否存在
                                 if not curr_frame:
