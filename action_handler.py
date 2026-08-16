@@ -565,7 +565,7 @@ class ActionHandler:
 
                         if act_kind in ("fill", "type"):
                             if not curr_frame:
-                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(输入) 目标元素 [{selector}] 未在主页面及任何Frame中找到，终止本批次操作(不标记防重)！"
+                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx}/{total_chunk_count} 批次步骤{idx}(输入) 目标元素 [{selector}] 未在主页面及任何Frame中找到，终止本批次操作(不标记防重)！"
                                 logger.error(err_msg)
                                 ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
                                 chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}元素[{selector}]未找到已终止")
@@ -613,7 +613,7 @@ class ActionHandler:
                                 
                                 # 强校验：检查全选框元素是否存在
                                 if not curr_frame:
-                                    err_msg = f"❌ [全选框缺失拦截] 第 {chunk_idx} 批次全选框 [{selector}] 在 DOM 中不存在，终止本批次(不标记防重)！"
+                                    err_msg = f"❌ [全选框缺失拦截] 第 {chunk_idx}/{total_chunk_count} 批次全选框 [{selector}] 在 DOM 中不存在，终止本批次(不标记防重)！"
                                     logger.error(err_msg)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
                                     chunk_logs.append(f"批次{chunk_idx}: 全选框[{selector}]未找到已终止")
@@ -643,13 +643,13 @@ class ActionHandler:
                                 except Exception:
                                     checked_count = -1
 
-                                check_audit_msg = f"网页批量自动化[日志审计]：第 {chunk_idx} 批次 - 系统提供单号: {target_count}条 | 页面查出记录: {actual_rows_count}条 | 确认勾选记录: {checked_count}条"
+                                check_audit_msg = f"网页批量自动化[日志审计]：第 {chunk_idx}/{total_chunk_count} 批次 - 系统提供单号: {target_count}条 | 页面查出记录: {actual_rows_count}条 | 确认勾选记录: {checked_count}条"
                                 logger.info(check_audit_msg)
                                 ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="check_all_audit", detail=check_audit_msg)
 
                                 # 安全比对 1：如果勾选数量为 0 条
                                 if checked_count == 0:
-                                    no_row_msg = f"网页批量自动化[安全校验]：第 {chunk_idx} 批次在页面上未勾选到任何记录(0条)，跳过本批次后续操作，不标记防重！"
+                                    no_row_msg = f"网页批量自动化[安全校验]：第 {chunk_idx}/{total_chunk_count} 批次在页面上未勾选到任何记录(0条)，跳过本批次后续操作，不标记防重！"
                                     logger.warning(no_row_msg)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="WARNING", action_type="check_all_audit", detail=no_row_msg)
                                     chunk_logs.append(f"批次{chunk_idx}: 页面未勾选到记录(0条)，已安全跳过(不标记防重)")
@@ -658,7 +658,7 @@ class ActionHandler:
 
                                 # 安全比对 2：如果实际勾选数量 > 传入单号数
                                 if checked_count > target_count:
-                                    err_detail = f"❌ [高危拦截] 第 {chunk_idx} 批次页面实际勾选条数({checked_count}) 大于系统提供单号数({target_count})！疑似全选勾到了页面其他未过滤订单！已拦截并终止本批次！"
+                                    err_detail = f"❌ [高危拦截] 第 {chunk_idx}/{total_chunk_count} 批次页面实际勾选条数({checked_count}) 大于系统提供单号数({target_count})！疑似全选勾到了页面其他未过滤订单！已拦截并终止本批次！"
                                     logger.error(err_detail)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="FAILED", action_type="check_all_audit", detail=err_detail)
                                     chunk_logs.append(f"批次{chunk_idx}: 异常拦截(实际勾选{checked_count}条>传入{target_count}条)，已终止(不标记防重)")
@@ -667,7 +667,7 @@ class ActionHandler:
 
                                 # 安全比对 3：如果实际勾选数量 < 传入单号数 (少选/少查情况粒度剔除)
                                 if checked_count < target_count:
-                                    warn_detail = f"⚠️ [少选警报] 第 {chunk_idx} 批次系统传入 {target_count} 条，但页面仅勾选到 {checked_count} 条 (少 {target_count - checked_count} 条)！"
+                                    warn_detail = f"⚠️ [少选警报] 第 {chunk_idx}/{total_chunk_count} 批次系统传入 {target_count} 条，但页面仅勾选到 {checked_count} 条 (少 {target_count - checked_count} 条)！"
                                     logger.warning(warn_detail)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="WARNING", action_type="check_all_audit", detail=warn_detail)
                                     
@@ -698,7 +698,7 @@ class ActionHandler:
                             else:
                                 # 普通点击步骤：检查元素是否存在
                                 if not curr_frame:
-                                    err_msg = f"❌ [点击元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(点击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
+                                    err_msg = f"❌ [点击元素缺失拦截] 第 {chunk_idx}/{total_chunk_count} 批次步骤{idx}(点击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
                                     logger.error(err_msg)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
                                     chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}点击元素[{selector}]未找到已终止")
@@ -742,7 +742,7 @@ class ActionHandler:
                                 pass
 
                             if not curr_frame:
-                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(双击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
+                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx}/{total_chunk_count} 批次步骤{idx}(双击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
                                 logger.error(err_msg)
                                 ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
                                 chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}双击元素[{selector}]未找到已终止")
