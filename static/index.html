@@ -9,6 +9,7 @@
   <script src="https://unpkg.com/vue@3.3.4/dist/vue.global.prod.js"></script>
   <script src="https://unpkg.com/element-plus@2.4.4/dist/index.full.min.js"></script>
   <script src="https://unpkg.com/axios@1.6.2/dist/axios.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     html { font-size: 14px; }
@@ -96,6 +97,23 @@
                 </template>
               </el-table-column>
               <el-table-column prop="description" label="场景描述" min-width="160"></el-table-column>
+              <el-table-column label="数据源 / 调度 / 增量时间" width="220" align="center">
+                <template #default="scope">
+                  <div class="text-xs">
+                    <div class="flex items-center justify-center space-x-1">
+                      <el-tag size="small" :type="scope.row.data_source === 'api' ? 'primary' : (scope.row.data_source === 'manual' ? 'warning' : 'info')">
+                        {{ scope.row.data_source === 'api' ? '🌐 API' : (scope.row.data_source === 'manual' ? '✍️ 手动' : '🗄️ MySQL') }}
+                      </el-tag>
+                      <el-tag v-if="scope.row.cron_expr" size="small" type="purple" class="font-mono" title="Cron 调度表达式">
+                        ⏱️ {{ scope.row.cron_expr }}
+                      </el-tag>
+                    </div>
+                    <div v-if="scope.row.data_source === 'api' && scope.row.last_incremental_time" class="text-[11px] text-gray-500 mt-1 font-mono" title="最后增量更新时间 (last_incremental_time)">
+                      🕒 {{ scope.row.last_incremental_time }}
+                    </div>
+                  </div>
+                </template>
+              </el-table-column>
               <el-table-column label="标识主键列" width="100" prop="order_key_field" align="center"></el-table-column>
               <el-table-column label="推送模式" width="140" align="center">
                 <template #default="scope">
@@ -120,7 +138,7 @@
               </el-table-column>
               <el-table-column label="操作" width="260" align="center">
                 <template #default="scope">
-                  <el-button size="small" type="primary" link @click="runSingleScenario(scope.row)">试运行</el-button>
+                  <el-button size="small" type="primary" link :loading="!!runningScenarioIds[scope.row.id]" @click="runSingleScenario(scope.row)">试运行</el-button>
                   <el-button size="small" type="primary" link @click="openScenarioModal(scope.row)">编辑</el-button>
                   <el-button size="small" type="success" link @click="copyScenario(scope.row)">复制</el-button>
                   <el-button size="small" type="danger" link @click="deleteScenario(scope.row)">删除</el-button>
@@ -271,6 +289,12 @@
         <el-form-item label="场景描述">
           <el-input v-model="editForm.description" placeholder="说明该监控场景的业务目的"></el-input>
         </el-form-item>
+        <el-form-item label="Cron 轮询表达式">
+          <el-input v-model="editForm.cron_expr" placeholder="例: 0 8 * * * (每日8点) 或 */10 * * * * (每10分钟)，留空则使用全局默认轮询间隔"></el-input>
+          <div class="text-[11px] text-gray-500 mt-0.5">
+            ⏱️ 支持 5 位标准 Cron 表达式（分 时 日 月 周）。例如：<code>0 9 * * 1-5</code> (工作日早9点)
+          </div>
+        </el-form-item>
         <el-form-item label="订单主键字段" required>
           <el-input v-model="editForm.order_key_field" placeholder="对应SQL查询结果中作为订单唯一标识的列名，如：订单号"></el-input>
         </el-form-item>
@@ -282,21 +306,146 @@
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item label="监控 SQL 语句" required>
-          <el-input type="textarea" :rows="5" v-model="editForm.sql_text" class="sql-code" placeholder="输入标准的 MySQL 查询语句"></el-input>
-          <div class="mt-2 flex space-x-2">
-            <el-button type="info" size="small" @click="testSQL" :loading="testingSQL">🛠️ 在线测试 SQL</el-button>
-          </div>
-        </item>
+        <el-form-item label="数据来源方式" required>
+          <el-radio-group v-model="editForm.data_source" @change="onDataSourceChange">
+            <el-radio label="mysql">🗄️ MySQL 数据库查询</el-radio>
+            <el-radio label="api">🌐 HTTP 接口查询 (API)</el-radio>
+            <el-radio label="manual">✍️ 手动粘贴单号</el-radio>
+          </el-radio-group>
+        </el-form-item>
 
-        <!-- SQL 预览结果展示 -->
-        <div v-if="sqlTestResult" class="mb-4 bg-gray-900 text-green-400 p-3 rounded text-xs font-mono max-h-48 overflow-y-auto">
-          <div v-if="sqlTestResult.success">
-            ✅ SQL 校验通过！成功查出 {{ sqlTestResult.total }} 条结果（展示前 5 条样本）：
-            <pre class="mt-2 text-gray-200">{{ JSON.stringify(sqlTestResult.rows.slice(0, 5), null, 2) }}</pre>
+        <!-- MySQL 数据源配置 -->
+        <div v-if="editForm.data_source === 'mysql'">
+          <el-form-item label="监控 SQL 语句" required>
+            <el-input type="textarea" :rows="5" v-model="editForm.sql_text" class="sql-code" placeholder="输入标准的 MySQL 查询语句"></el-input>
+            <div class="mt-2 flex space-x-2">
+              <el-button type="info" size="small" @click="testSQL" :loading="testingSQL">🛠️ 在线测试 SQL</el-button>
+            </div>
+          </el-form-item>
+        </div>
+
+        <!-- API 数据源配置 -->
+        <div v-if="editForm.data_source === 'api'" class="space-y-3 bg-blue-50/40 p-3 rounded border border-blue-100 mb-4">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">鉴权类型</label>
+              <el-select v-model="apiConfigForm.auth_type" size="small" class="w-full">
+                <el-option label="无 / 自定义Header" value="none"></el-option>
+                <el-option label="🐴 马帮 OpenAPI v2 (HMAC-SHA256)" value="mabang"></el-option>
+              </el-select>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">接口 URL</label>
+              <el-input v-model="apiConfigForm.url" size="small" placeholder="https://gwapi.mabangerp.com/api/v2"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">HTTP Method</label>
+              <el-select v-model="apiConfigForm.method" size="small" class="w-full">
+                <el-option label="GET" value="GET"></el-option>
+                <el-option label="POST" value="POST"></el-option>
+              </el-select>
+            </div>
           </div>
-          <div v-else class="text-red-400">
-            ❌ SQL 报错: {{ sqlTestResult.message }}
+
+          <!-- 马帮 OpenAPI 鉴权专属配置列 -->
+          <div v-if="apiConfigForm.auth_type === 'mabang'" class="grid grid-cols-4 gap-2 bg-blue-100/60 p-2 rounded">
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">AppKey *</label>
+              <el-input v-model="apiConfigForm.appkey" size="small" placeholder="输入马帮 AppKey"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">Secret *</label>
+              <el-input v-model="apiConfigForm.secret" type="password" show-password size="small" placeholder="输入 Secret Key"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">API Name *</label>
+              <el-input v-model="apiConfigForm.api_name" size="small" placeholder="例: order.get-order-list"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">Version</label>
+              <el-input v-model="apiConfigForm.version" size="small" placeholder="默认 1"></el-input>
+            </div>
+          </div>
+
+          <div>
+            <label class="text-xs font-semibold text-gray-700 block mb-1">JSON Data Path (数组/列表 JSON 路径，如 data.list)</label>
+            <el-input v-model="apiConfigForm.data_path" size="small" placeholder="例: data.rows 或 result.list (留空则默认为根对象)"></el-input>
+          </div>
+          <!-- 分页查询配置 -->
+          <div class="grid grid-cols-2 gap-2 bg-emerald-50/60 p-2 rounded border border-emerald-100">
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">每页拉取条数 (Page Size / maxRows)</label>
+              <el-input-number v-model.number="apiConfigForm.page_size" :min="1" :max="1000" size="small" class="w-full" placeholder="默认 100 (上限 1000)"></el-input-number>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">翻页最大页数上限 (Max Pages)</label>
+              <el-input-number v-model.number="apiConfigForm.max_pages" :min="1" :max="100" size="small" class="w-full" placeholder="默认 1 页"></el-input-number>
+            </div>
+            <div class="col-span-2 text-[11px] text-gray-500">
+              💡 提示：对应马帮接口参数 <code>maxRows</code>（请求 Body 若已有赋值则优先使用，未赋值使用此处设置，默认 100，上限 1000）。通过回参 <code>nextCursor</code> 游标自动循环翻页，直至无下一页或达到设置的最大页数上限。
+            </div>
+          </div>
+          <!-- 时间增量查询配置 -->
+          <div class="grid grid-cols-3 gap-2 bg-amber-50/60 p-2 rounded border border-amber-100">
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">时间增量字段 (Incremental Field)</label>
+              <el-input v-model="apiConfigForm.incremental_field" size="small" placeholder="例: updateTime (留空则不开启)"></el-input>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">增量时间格式 (格式模版)</label>
+              <el-select v-model="apiConfigForm.incremental_fmt" size="small" class="w-full">
+                <el-option label="yyyy-MM-dd HH:mm:ss (默认标准时间)" value="datetime"></el-option>
+                <el-option label="10位秒级时间戳 (Unix Timestamp)" value="timestamp_sec"></el-option>
+                <el-option label="13位毫秒级时间戳 (Unix Timestamp ms)" value="timestamp_ms"></el-option>
+                <el-option label="ISO 8601 (yyyy-MM-ddTHH:mm:ssZ)" value="iso"></el-option>
+              </el-select>
+            </div>
+            <div>
+              <label class="text-xs font-semibold text-gray-700 block mb-1">最后更新时间 (基准增量时间)</label>
+              <el-input v-model="editForm.last_incremental_time" size="small" placeholder="例: 2026-08-16 00:00:00 (可手动重置)"></el-input>
+            </div>
+            <div class="col-span-3 text-[11px] text-gray-500">
+              💡 提示：请求 URL / Body / Headers 中支持丰富的时间占位符：<br/>
+              • 动态/增量起始：<code>{last_time}</code>（上一次更新时间）、<code>{NOW}</code>（当前系统时间，受增量格式约束）、<code>{NOW_DATE}</code>（YYYY-MM-DD）、<code>{TODAY_START}</code>（今天0点）、<code>{YESTERDAY_START}</code>（昨天0点）、<code>{TIMESTAMP}</code>（秒时间戳）、<code>{TIMESTAMP_MS}</code>（毫秒时间戳）；<br/>
+              • 过去偏移通用模版：<code>{PAST_30M}</code>, <code>{PAST_1H}</code>, <code>{PAST_24H}</code>, <code>{PAST_7D}</code>（可自定义数值+单位 M/H/D）、时间戳版本 <code>{TIMESTAMP_PAST_1H}</code>, <code>{TIMESTAMP_PAST_24H}</code>。
+            </div>
+          </div>
+          <div>
+            <label class="text-xs font-semibold text-gray-700 block mb-1">Headers 请求头 (JSON 或 Key: Value 格式)</label>
+            <el-input type="textarea" :rows="2" v-model="apiConfigForm.headers" size="small" placeholder='Authorization: Bearer token&#10;Content-Type: application/json'></el-input>
+          </div>
+          <div v-if="apiConfigForm.method === 'POST' || apiConfigForm.auth_type === 'mabang'">
+            <label class="text-xs font-semibold text-gray-700 block mb-1">Body / Data 请求体 (JSON 字符串)</label>
+            <el-input type="textarea" :rows="2" v-model="apiConfigForm.body" size="small" placeholder='{"status": 1, "page": 1}'></el-input>
+          </div>
+          <div class="flex space-x-2">
+            <el-button type="primary" size="small" @click="testAPI" :loading="testingAPI">🌐 在线测试 API 接口</el-button>
+          </div>
+        </div>
+
+        <!-- 手动粘贴单号配置 -->
+        <div v-if="editForm.data_source === 'manual'" class="space-y-3 bg-amber-50/40 p-3 rounded border border-amber-100 mb-4">
+          <el-form-item label="粘贴单号列表" label-width="110px" class="mb-0">
+            <el-input type="textarea" :rows="5" v-model="editForm.manual_orders_text" placeholder="支持多单号黏贴，换行或逗号分隔&#10;例：&#10;202608140001&#10;202608140002"></el-input>
+          </el-form-item>
+          <div class="flex space-x-2 pl-[110px]">
+            <el-button type="warning" size="small" @click="testManual">✍️ 解析校验单号</el-button>
+          </div>
+        </div>
+
+        <!-- 测试结果展示与 Excel 导出区域 -->
+        <div v-if="testResult" class="mb-4 bg-gray-900 text-green-400 p-3 rounded text-xs font-mono max-h-64 overflow-y-auto relative">
+          <div class="flex justify-between items-center mb-2 pb-1 border-b border-gray-700">
+            <span>
+              <template v-if="testResult.success">✅ 数据抓取成功！获取 {{ testResult.total }} 条数据</template>
+              <template v-else class="text-red-400">❌ 测试失败: {{ testResult.message }}</template>
+            </span>
+            <el-button v-if="testResult.success && testResult.rows && testResult.rows.length > 0" type="success" size="small" @click="openExportExcelModal">
+              📊 导出测试数据 (Excel)
+            </el-button>
+          </div>
+          <div v-if="testResult.success">
+            <pre class="text-gray-200 overflow-x-auto">{{ JSON.stringify(testResult.rows.slice(0, 5), null, 2) }}</pre>
           </div>
         </div>
 
@@ -497,7 +646,7 @@
         <el-form-item label="选择监控场景" required>
           <el-select v-model="addDedupForm.scenario_name" placeholder="选择归属场景" class="w-full">
             <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
-          </select>
+          </el-select>
         </el-form-item>
         <el-form-item label="订单标识(单号)" required>
           <el-input 
@@ -514,6 +663,28 @@
           <el-button @click="addDedupModalVisible = false">取消</el-button>
           <el-button type="primary" @click="submitAddDedup">确认批量添加防重</el-button>
         </div>
+      </template>
+    </el-dialog>
+
+    <!-- Excel 字段选择与导出 Modal -->
+    <el-dialog v-model="exportExcelModalVisible" title="📊 导出测试数据 (Excel 自定义字段与下钻)" width="600px">
+      <div v-if="testResult && testResult.columns" class="space-y-4">
+        <div class="flex justify-between items-center bg-gray-100 p-2 rounded">
+          <span class="text-xs font-semibold text-gray-700">勾选需要导出的列字段 (展开下钻字段，共 {{ testResult.columns.length }} 个字段)</span>
+          <div class="space-x-2">
+            <el-button type="primary" link size="small" @click="selectAllExportCols">全选</el-button>
+            <el-button type="info" link size="small" @click="deselectAllExportCols">全不选</el-button>
+          </div>
+        </div>
+        <div class="max-h-64 overflow-y-auto border p-3 rounded grid grid-cols-2 gap-2 bg-white text-xs">
+          <el-checkbox v-for="col in testResult.columns" :key="col" v-model="selectedExportCols[col]">
+            <span class="font-mono text-gray-800" :title="col">{{ col }}</span>
+          </el-checkbox>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="exportExcelModalVisible = false">取消</el-button>
+        <el-button type="success" @click="confirmExportExcel">确定导出 Excel</el-button>
       </template>
     </el-dialog>
 
@@ -600,8 +771,13 @@
         };
 
         const runningAll = ref(false);
+        const runningScenarioIds = ref({});
         const testingSQL = ref(false);
-        const sqlTestResult = ref(null);
+        const testingAPI = ref(false);
+        const testResult = ref(null);
+
+        const exportExcelModalVisible = ref(false);
+        const selectedExportCols = ref({});
 
         const mysqlConfig = ref({ host: '127.0.0.1', port: 3306, user: 'root', password: '', database: 'data_analysis' });
         const intervalSeconds = ref(60);
@@ -611,11 +787,138 @@
           id: null,
           name: '',
           description: '',
+          cron_expr: '',
+          data_source: 'mysql',
           order_key_field: '订单号',
+          send_mode: 'batch',
           sql_text: '',
+          api_config_json: '',
+          manual_orders_text: '',
+          last_incremental_time: '',
           enabled: 1,
           actions: []
         });
+
+        const apiConfigForm = ref({
+          url: '',
+          method: 'GET',
+          headers: '',
+          body: '',
+          data_path: '',
+          auth_type: 'none',
+          appkey: '',
+          secret: '',
+          api_name: '',
+          version: '1',
+          incremental_field: '',
+          incremental_fmt: 'datetime',
+          page_size: null,
+          max_pages: 1
+        });
+
+        const onDataSourceChange = () => {
+          testResult.value = null;
+        };
+
+        const testSQL = async () => {
+          if (!editForm.value.sql_text) {
+            ElementPlus.ElMessage.warning('请先输入 SQL 语句');
+            return;
+          }
+          testingSQL.value = true;
+          testResult.value = null;
+          try {
+            const res = await axios.post('/api/scenarios/test-sql', { sql_text: editForm.value.sql_text });
+            testResult.value = res.data;
+          } catch(e) {
+            testResult.value = { success: false, message: e.message };
+          } finally {
+            testingSQL.value = false;
+          }
+        };
+
+        const testAPI = async () => {
+          if (!apiConfigForm.value.url) {
+            ElementPlus.ElMessage.warning('请先输入 API 请求 URL');
+            return;
+          }
+          testingAPI.value = true;
+          testResult.value = null;
+          try {
+            const payloadToSend = {
+              ...apiConfigForm.value,
+              last_incremental_time: editForm.value.last_incremental_time || ''
+            };
+            const res = await axios.post('/api/scenarios/test-api', payloadToSend);
+            testResult.value = res.data;
+          } catch(e) {
+            testResult.value = { success: false, message: e.message };
+          } finally {
+            testingAPI.value = false;
+          }
+        };
+
+        const testManual = async () => {
+          if (!editForm.value.manual_orders_text) {
+            ElementPlus.ElMessage.warning('请先粘贴单号内容');
+            return;
+          }
+          testResult.value = null;
+          try {
+            const res = await axios.post('/api/scenarios/test-manual', { text: editForm.value.manual_orders_text });
+            testResult.value = res.data;
+          } catch(e) {
+            testResult.value = { success: false, message: e.message };
+          }
+        };
+
+        const openExportExcelModal = () => {
+          if (!testResult.value || !testResult.value.columns) return;
+          const colsMap = {};
+          testResult.value.columns.forEach(col => {
+            colsMap[col] = true;
+          });
+          selectedExportCols.value = colsMap;
+          exportExcelModalVisible.value = true;
+        };
+
+        const selectAllExportCols = () => {
+          Object.keys(selectedExportCols.value).forEach(col => {
+            selectedExportCols.value[col] = true;
+          });
+        };
+
+        const deselectAllExportCols = () => {
+          Object.keys(selectedExportCols.value).forEach(col => {
+            selectedExportCols.value[col] = false;
+          });
+        };
+
+        const confirmExportExcel = () => {
+          const colsToExport = Object.keys(selectedExportCols.value).filter(k => selectedExportCols.value[k]);
+          if (colsToExport.length === 0) {
+            ElementPlus.ElMessage.warning('请至少勾选一个列字段导出！');
+            return;
+          }
+          try {
+            const exportRows = testResult.value.rows.map(row => {
+              const obj = {};
+              colsToExport.forEach(c => {
+                obj[c] = row[c] !== undefined ? row[c] : '';
+              });
+              return obj;
+            });
+            const worksheet = XLSX.utils.json_to_sheet(exportRows);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, "测试数据");
+            const filename = `测试数据导出_${editForm.value.name || '未命名场景'}_${new Date().toISOString().slice(0,10)}.xlsx`;
+            XLSX.writeFile(workbook, filename);
+            ElementPlus.ElMessage.success(`成功导出 ${exportRows.length} 条测试数据到 Excel！`);
+            exportExcelModalVisible.value = false;
+          } catch(e) {
+            ElementPlus.ElMessage.error('导出 Excel 失败: ' + e.message);
+          }
+        };
 
         const shopEditForm = ref({
           id: null,
@@ -667,33 +970,70 @@
         };
 
         const openScenarioModal = (sc) => {
-          sqlTestResult.value = null;
+          testResult.value = null;
           if (sc) {
             editForm.value = JSON.parse(JSON.stringify(sc));
             if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
+            if (!editForm.value.data_source) editForm.value.data_source = 'mysql';
+            if (editForm.value.api_config_json) {
+              try {
+                const parsed = JSON.parse(editForm.value.api_config_json);
+                apiConfigForm.value = {
+                  url: parsed.url || '',
+                  method: parsed.method || 'GET',
+                  headers: parsed.headers || '',
+                  body: parsed.body || '',
+                  data_path: parsed.data_path || '',
+                  auth_type: parsed.auth_type || 'none',
+                  appkey: parsed.appkey || '',
+                  secret: parsed.secret || '',
+                  api_name: parsed.api_name || '',
+                  version: parsed.version || '1',
+                  incremental_field: parsed.incremental_field || '',
+                  incremental_fmt: parsed.incremental_fmt || 'datetime',
+                  page_size: parsed.page_size !== undefined ? parsed.page_size : null,
+                  max_pages: parsed.max_pages !== undefined ? parsed.max_pages : 1
+                };
+              } catch(e) {
+                apiConfigForm.value = { url: '', method: 'GET', headers: '', body: '', data_path: '', auth_type: 'none', appkey: '', secret: '', api_name: '', version: '1', incremental_field: '', incremental_fmt: 'datetime', page_size: null, max_pages: 1 };
+              }
+            } else {
+              apiConfigForm.value = { url: '', method: 'GET', headers: '', body: '', data_path: '', auth_type: 'none', appkey: '', secret: '', api_name: '', version: '1', incremental_field: '', incremental_fmt: 'datetime', page_size: null, max_pages: 1 };
+            }
           } else {
             editForm.value = {
               id: null,
               name: '',
               description: '',
+              cron_expr: '',
+              data_source: 'mysql',
               order_key_field: '订单号',
               send_mode: 'batch',
               sql_text: "SELECT platformOrderId as '订单号', shopName as '店铺名称' FROM data_analysis.mb_order_header LIMIT 10",
+              api_config_json: '',
+              manual_orders_text: '',
+              last_incremental_time: '',
               enabled: 1,
               actions: [
                 { type: 'feishu', webhook_url: '', title: '订单告警', template: '订单号: {订单号}\n店铺: {店铺名称}\n责任人: <at user_id="{feishu_user_id}">{责任人}</at>' }
               ]
             };
+            apiConfigForm.value = { url: '', method: 'GET', headers: '', body: '', data_path: '', auth_type: 'none', appkey: '', secret: '', api_name: '', version: '1', incremental_field: '', incremental_fmt: 'datetime', page_size: null, max_pages: 1 };
           }
           scenarioModalVisible.value = true;
         };
 
         const copyScenario = (sc) => {
-          sqlTestResult.value = null;
+          testResult.value = null;
           const copyData = JSON.parse(JSON.stringify(sc));
           copyData.id = null; // 清空主键，标示为新建
           copyData.name = `${sc.name}_副本`;
           editForm.value = copyData;
+          if (editForm.value.api_config_json) {
+            try {
+              apiConfigForm.value = JSON.parse(editForm.value.api_config_json);
+            } catch(e) {}
+          }
           scenarioModalVisible.value = true;
         };
 
@@ -761,25 +1101,26 @@
           if (act.steps) act.steps.splice(sIdx, 1);
         };
 
-        const testSQL = async () => {
-          if (!editForm.value.sql_text) return;
-          testingSQL.value = true;
-          sqlTestResult.value = null;
-          try {
-            const res = await axios.post('/api/scenarios/test-sql', { sql_text: editForm.value.sql_text });
-            sqlTestResult.value = res.data;
-          } catch(e) {
-            sqlTestResult.value = { success: false, message: e.message };
-          } finally {
-            testingSQL.value = false;
-          }
-        };
-
         const saveScenario = async () => {
-          if (!editForm.value.name || !editForm.value.sql_text) {
-            ElementPlus.ElMessage.warning('场景名称和 SQL 语句不能为空！');
+          if (!editForm.value.name) {
+            ElementPlus.ElMessage.warning('场景名称不能为空！');
             return;
           }
+          if (editForm.value.data_source === 'mysql' && !editForm.value.sql_text) {
+            ElementPlus.ElMessage.warning('MySQL 数据源下监控 SQL 语句不能为空！');
+            return;
+          }
+          if (editForm.value.data_source === 'api' && !apiConfigForm.value.url) {
+            ElementPlus.ElMessage.warning('API 数据源下接口 URL 不能为空！');
+            return;
+          }
+          if (editForm.value.data_source === 'manual' && !editForm.value.manual_orders_text) {
+            ElementPlus.ElMessage.warning('手动粘贴单号不能为空！');
+            return;
+          }
+
+          editForm.value.api_config_json = JSON.stringify(apiConfigForm.value);
+
           try {
             if (editForm.value.id) {
               await axios.put(`/api/scenarios/${editForm.value.id}`, editForm.value);
@@ -809,10 +1150,17 @@
         };
 
         const runSingleScenario = async (sc) => {
-          const res = await axios.post(`/api/scenarios/${sc.id}/run`);
-          ElementPlus.ElMessage.info(`场景 [${sc.name}] 扫出 ${res.data.total} 条，新触发 ${res.data.processed} 条`);
-          fetchLogs();
-          fetchDedup();
+          runningScenarioIds.value[sc.id] = true;
+          try {
+            const res = await axios.post(`/api/scenarios/${sc.id}/run`);
+            ElementPlus.ElMessage.info(`场景 [${sc.name}] 扫出 ${res.data.total} 条，新触发 ${res.data.processed} 条`);
+            fetchLogs();
+            fetchDedup();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || `场景 [${sc.name}] 试运行失败`);
+          } finally {
+            runningScenarioIds.value[sc.id] = false;
+          }
         };
 
         const handleRunAll = async () => {
@@ -935,8 +1283,20 @@
           openAddDedupModal,
           submitAddDedup,
           runningAll,
+          runningScenarioIds,
           testingSQL,
-          sqlTestResult,
+          testingAPI,
+          testResult,
+          apiConfigForm,
+          onDataSourceChange,
+          testAPI,
+          testManual,
+          exportExcelModalVisible,
+          selectedExportCols,
+          openExportExcelModal,
+          selectAllExportCols,
+          deselectAllExportCols,
+          confirmExportExcel,
           mysqlConfig,
           intervalSeconds,
           serverBaseUrl,

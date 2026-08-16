@@ -7,12 +7,14 @@ from db_manager import DBManager
 from dedup import DedupManager
 from action_handler import ActionHandler
 from app_db import get_db
+from mabang_auth import fetch_mabang_api, fetch_mabang_api_paginated
 
 logger = logging.getLogger("OrderMonitor.Engine")
 
 class OrderMonitorEngine:
     def __init__(self):
         self.dedup_manager = DedupManager("processed_orders.json")
+        self.scenario_last_run = {}  # 记录场景上次触发的时间戳
 
     def run_scenario(self, scenario: Dict[str, Any]) -> Dict[str, Any]:
         name = scenario.get("name")
@@ -21,7 +23,172 @@ class OrderMonitorEngine:
             logger.info(f"场景 [{name}] 未启用，跳过执行。")
             return {"scenario": name, "total": 0, "processed": 0, "status": "SKIPPED"}
 
-        sql = scenario.get("sql_text") or scenario.get("sql")
+        data_source = scenario.get("data_source", "mysql").lower()
+        rows = []
+        
+        logger.info(f"开始扫描场景: [{name}] (数据源: {data_source})")
+        try:
+            if data_source == "api":
+                import requests
+                import datetime
+                from mabang_auth import fetch_mabang_api
+                api_cfg_raw = scenario.get("api_config_json") or "{}"
+                api_cfg = json.loads(api_cfg_raw) if isinstance(api_cfg_raw, str) else api_cfg_raw
+                url = api_cfg.get("url", "").strip()
+                method = (api_cfg.get("method") or "GET").upper()
+                headers_raw = api_cfg.get("headers", "")
+                body_raw = api_cfg.get("body", "")
+                data_path = api_cfg.get("data_path", "").strip()
+                auth_type = (api_cfg.get("auth_type") or "none").lower()
+                incremental_field = api_cfg.get("incremental_field", "").strip()
+                incremental_fmt = api_cfg.get("incremental_fmt", "datetime").strip()
+
+                # 读取历史增量最后更新时间 (默认 1970-01-01 00:00:00)
+                last_inc_time_str = scenario.get("last_incremental_time") or "1970-01-01 00:00:00"
+                formatted_last_time = last_inc_time_str
+                if incremental_fmt == "timestamp_sec":
+                    try:
+                        dt = datetime.datetime.strptime(last_inc_time_str, "%Y-%m-%d %H:%M:%S")
+                        formatted_last_time = str(int(dt.timestamp()))
+                    except Exception:
+                        formatted_last_time = "0"
+                elif incremental_fmt == "timestamp_ms":
+                    try:
+                        dt = datetime.datetime.strptime(last_inc_time_str, "%Y-%m-%d %H:%M:%S")
+                        formatted_last_time = str(int(dt.timestamp() * 1000))
+                    except Exception:
+                        formatted_last_time = "0"
+                elif incremental_fmt == "iso":
+                    try:
+                        dt = datetime.datetime.strptime(last_inc_time_str, "%Y-%m-%d %H:%M:%S")
+                        formatted_last_time = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    except Exception:
+                        formatted_last_time = "1970-01-01T00:00:00Z"
+
+                # 格式化 {NOW} 占位符 (按设定的 incremental_fmt 转换为当前时间)
+                now_dt = datetime.datetime.now()
+                now_dt = datetime.datetime.now()
+                from time_utils import replace_time_placeholders
+
+                # 变量占位符替换 (使用 time_utils 通用替换逻辑，支持固定及动态 PAST_ 占位符)
+                url = replace_time_placeholders(url, now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+                if body_raw and isinstance(body_raw, str):
+                    body_raw = replace_time_placeholders(body_raw, now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+
+                headers = {}
+                if headers_raw:
+                    headers_processed = replace_time_placeholders(headers_raw, now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+                    try:
+                        headers = json.loads(headers_processed)
+                    except Exception:
+                        for line in headers_processed.splitlines():
+                            if ":" in line:
+                                k, v = line.split(":", 1)
+                                headers[k.strip()] = v.strip()
+
+                if auth_type == "mabang":
+                    appkey = api_cfg.get("appkey", "").strip()
+                    secret = api_cfg.get("secret", "").strip()
+                    api_name = api_cfg.get("api_name", "").strip()
+                    version = api_cfg.get("version", "1").strip()
+                    page_size = api_cfg.get("page_size")
+                    max_pages = api_cfg.get("max_pages", 1)
+                    
+                    if not appkey or not secret or not api_name:
+                        raise Exception("马帮 OpenAPI 数据源未配置 appkey, secret 或 api_name")
+                    
+                    success, res_json, msg, all_rows = fetch_mabang_api_paginated(
+                        url=url or "https://gwapi.mabangerp.com/api/v2",
+                        appkey=appkey,
+                        secret=secret,
+                        api_name=api_name,
+                        version=version or "1",
+                        data=body_raw,
+                        method=method,
+                        headers=headers,
+                        page_size=page_size,
+                        max_pages=max_pages,
+                        data_path=data_path
+                    )
+                    if not success:
+                        raise Exception(f"马帮 API 数据源拉取失败: {msg}")
+                    extracted = all_rows
+                else:
+                    if not url:
+                        raise Exception("HTTP API 场景未配置有效的请求 URL")
+                    body_data = None
+                    json_data = None
+                    if body_raw:
+                        try:
+                            json_data = json.loads(body_raw)
+                        except Exception:
+                            body_data = body_raw
+                    resp = requests.request(method, url, headers=headers, data=body_data, json=json_data, timeout=30)
+                    res_json = resp.json()
+                
+                    extracted = res_json
+                    if data_path:
+                        for p in data_path.split("."):
+                            if isinstance(extracted, dict) and p in extracted:
+                                extracted = extracted[p]
+                            elif isinstance(extracted, list) and p.isdigit():
+                                idx = int(p)
+                                if 0 <= idx < len(extracted):
+                                    extracted = extracted[idx]
+                    elif isinstance(res_json, dict) and "data" in res_json and isinstance(res_json["data"], dict) and "data" in res_json["data"]:
+                        # 兼容马帮等 API 自动下钻 data.data 节点
+                        extracted = res_json["data"]["data"]
+                                
+                if isinstance(extracted, dict):
+                    rows = [extracted]
+                elif isinstance(extracted, list):
+                    rows = [r for r in extracted if isinstance(r, dict)]
+                else:
+                    rows = [{"val": str(extracted)}]
+
+                # 自动提取增量更新字段的最大值，更新 last_incremental_time
+                if incremental_field and rows:
+                    max_time_val = None
+                    for r in rows:
+                        val = r.get(incremental_field)
+                        if val is not None:
+                            val_str = str(val).strip()
+                            if not max_time_val or val_str > max_time_val:
+                                max_time_val = val_str
+                    if max_time_val:
+                        # 如果是时间戳，统一转为标准 YYYY-MM-DD HH:mm:ss 存储
+                        clean_time = max_time_val
+                        if max_time_val.isdigit():
+                            ts = int(max_time_val)
+                            if len(max_time_val) == 13:
+                                ts = ts / 1000.0
+                            clean_time = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+                        try:
+                            from app_db import get_db
+                            conn_db = get_db()
+                            cursor_db = conn_db.cursor()
+                            cursor_db.execute("UPDATE scenarios SET last_incremental_time = ? WHERE name = ?", (clean_time, name))
+                            conn_db.commit()
+                            conn_db.close()
+                            logger.info(f"场景 [{name}] 更新增量基准时间为: {clean_time}")
+                        except Exception as ex:
+                            logger.error(f"场景 [{name}] 更新增量时间失败: {ex}")
+                    
+            elif data_source == "manual":
+                import re
+                raw_text = scenario.get("manual_orders_text") or ""
+                lines = [item.strip() for item in re.split(r'[\r\n,]+', raw_text) if item.strip()]
+                rows = [{"订单号": item} for item in lines]
+            else:
+                # 默认 mysql 数据源
+                sql = scenario.get("sql_text") or scenario.get("sql")
+                if not sql:
+                    raise Exception("MySQL 场景未配置有效的 SQL 语句")
+                rows = DBManager.fetch_all(sql)
+        except Exception as e:
+            logger.error(f"场景 [{name}] 拉取数据失败: {e}")
+            return {"scenario": name, "total": 0, "processed": 0, "status": "ERROR", "message": str(e)}
+
         actions_json = scenario.get("actions_json")
         if isinstance(actions_json, str):
             actions = json.loads(actions_json)
@@ -29,13 +196,6 @@ class OrderMonitorEngine:
             actions = scenario.get("actions", [])
 
         order_key_field = scenario.get("order_key_field", "订单号")
-
-        logger.info(f"开始扫描场景: [{name}]")
-        try:
-            rows = DBManager.fetch_all(sql)
-        except Exception as e:
-            logger.error(f"场景 [{name}] 执行 SQL 查询报错: {e}")
-            return {"scenario": name, "total": 0, "processed": 0, "status": "ERROR", "message": str(e)}
 
         logger.info(f"场景 [{name}] 查出 {len(rows)} 条符合条件的数据")
         
@@ -139,6 +299,40 @@ class OrderMonitorEngine:
 
         return {"scenario": name, "total": len(rows), "processed": processed_count, "status": "SUCCESS"}
 
+    def should_run_scenario(self, sc: Dict[str, Any], current_time: float) -> bool:
+        sc_id = sc.get("id")
+        cron_expr = (sc.get("cron_expr") or "").strip()
+        last_run = self.scenario_last_run.get(sc_id, 0)
+
+        # 如果没有配置自定义 Cron，使用默认轮询逻辑（每次主循环触发）
+        if not cron_expr:
+            return True
+
+        try:
+            from croniter import croniter
+            import datetime
+            # 校验并匹配 cron
+            if not croniter.is_valid(cron_expr):
+                logger.warning(f"场景 [{sc.get('name')}] 配置的 Cron 表达式无效: {cron_expr}，降级为正常轮询")
+                return True
+
+            # 首次启动未运行过，立即运行一次并记录基准点
+            if last_run == 0:
+                return True
+
+            last_dt = datetime.datetime.fromtimestamp(last_run)
+            iter_cron = croniter(cron_expr, last_dt)
+            next_dt = iter_cron.get_next(datetime.datetime)
+            next_timestamp = next_dt.timestamp()
+
+            # 如果当前时间达到了或超过了下一次调度时间
+            if current_time >= next_timestamp:
+                return True
+            return False
+        except Exception as e:
+            logger.error(f"校验场景 [{sc.get('name')}] Cron 时间调度异常: {e}")
+            return True
+
     def run_all_enabled(self) -> List[Dict[str, Any]]:
         conn = get_db()
         cursor = conn.cursor()
@@ -147,9 +341,12 @@ class OrderMonitorEngine:
         conn.close()
 
         results = []
+        now_ts = time.time()
         for sc in scenarios:
-            res = self.run_scenario(sc)
-            results.append(res)
+            if self.should_run_scenario(sc, now_ts):
+                res = self.run_scenario(sc)
+                self.scenario_last_run[sc.get("id")] = now_ts
+                results.append(res)
         return results
 
     def start_loop(self):

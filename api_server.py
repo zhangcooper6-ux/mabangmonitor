@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from app_db import get_db, init_db
 from db_manager import DBManager
 from monitor_engine import OrderMonitorEngine
+from mabang_auth import fetch_mabang_api, fetch_mabang_api_paginated
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(name)s - %(message)s')
 logger = logging.getLogger("OrderMonitor.API")
@@ -34,11 +35,16 @@ class ScenarioModel(BaseModel):
     id: Optional[int] = None
     name: str
     description: Optional[str] = ""
-    sql_text: str
+    sql_text: Optional[str] = ""
     enabled: int = 1
     send_mode: str = "batch"
     order_key_field: str = "订单号"
     actions: List[Dict[str, Any]]
+    data_source: str = "mysql"
+    api_config_json: Optional[str] = ""
+    manual_orders_text: Optional[str] = ""
+    last_incremental_time: Optional[str] = None
+    cron_expr: Optional[str] = ""
 
 class ShopUserMappingModel(BaseModel):
     id: Optional[int] = None
@@ -49,6 +55,26 @@ class ShopUserMappingModel(BaseModel):
 
 class TestSQLModel(BaseModel):
     sql_text: str
+
+class TestAPIModel(BaseModel):
+    url: str
+    method: str = "GET"
+    headers: Optional[str] = ""
+    body: Optional[str] = ""
+    data_path: Optional[str] = ""
+    auth_type: Optional[str] = "none"
+    appkey: Optional[str] = ""
+    secret: Optional[str] = ""
+    api_name: Optional[str] = ""
+    version: Optional[str] = "1"
+    incremental_field: Optional[str] = ""
+    incremental_fmt: Optional[str] = ""
+    last_incremental_time: Optional[str] = ""
+    page_size: Optional[int] = None
+    max_pages: Optional[int] = 1
+
+class TestManualModel(BaseModel):
+    text: str
 
 # ----------------- 店铺与责任人/飞书绑定 API -----------------
 
@@ -177,9 +203,9 @@ def create_scenario(sc: ScenarioModel):
     cursor = conn.cursor()
     try:
         cursor.execute("""
-        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, actions_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (sc.name, sc.description, sc.sql_text, sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions)))
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
         conn.commit()
         sc_id = cursor.lastrowid
         conn.close()
@@ -194,9 +220,9 @@ def update_scenario(sc_id: int, sc: ScenarioModel):
     cursor = conn.cursor()
     cursor.execute("""
     UPDATE scenarios 
-    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, actions_json = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-    """, (sc.name, sc.description, sc.sql_text, sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc_id))
+    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": "场景更新成功"}
@@ -220,7 +246,7 @@ def toggle_scenario(sc_id: int, payload: Dict[str, int]):
     conn.close()
     return {"status": "ok", "message": f"场景开关已调整为 {'启用' if enabled else '禁用'}"}
 
-# ----------------- SQL 测试与手动试运行 -----------------
+# ----------------- 数据源测试与手动试运行 -----------------
 
 @app.post("/api/scenarios/test-sql")
 def test_scenario_sql(payload: TestSQLModel):
@@ -229,11 +255,167 @@ def test_scenario_sql(payload: TestSQLModel):
         return {
             "success": True,
             "total": len(results),
-            "rows": results[:20],
+            "rows": results,
             "columns": list(results[0].keys()) if results else []
         }
     except Exception as e:
         return {"success": False, "message": f"SQL 执行异常: {str(e)}"}
+
+@app.post("/api/scenarios/test-api")
+def test_scenario_api(payload: TestAPIModel):
+    import requests
+    import datetime
+    from mabang_auth import fetch_mabang_api, fetch_mabang_api_paginated
+    from time_utils import replace_time_placeholders
+    try:
+        method = (payload.method or "GET").upper()
+        url = payload.url.strip()
+        auth_type = (payload.auth_type or "none").lower()
+        incremental_fmt = payload.incremental_fmt or "datetime"
+
+        now_dt = datetime.datetime.now()
+        
+        # 优先从在线测试请求参数中读取指定的 last_incremental_time
+        user_last_time = (payload.last_incremental_time or "").strip()
+        if user_last_time:
+            formatted_last_time = user_last_time
+        else:
+            # 未指定时，默认使用 7 天前的系统时间作为测试起始点（防止触发马帮跨度限制）
+            formatted_last_time = (now_dt - datetime.timedelta(days=6)).strftime("%Y-%m-%d 00:00:00")
+
+        url = replace_time_placeholders(url, now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+        body_text = replace_time_placeholders(payload.body or "", now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+        headers_text = replace_time_placeholders(payload.headers or "", now_dt=now_dt, last_time_str=formatted_last_time, incremental_fmt=incremental_fmt)
+
+        if auth_type == "mabang":
+            if not payload.appkey or not payload.secret or not payload.api_name:
+                return {"success": False, "message": "马帮鉴权必须提供 appkey, secret 和 api_name"}
+            
+            headers_dict = {}
+            if headers_text and headers_text.strip():
+                try:
+                    headers_dict = json.loads(headers_text.strip())
+                except Exception:
+                    for line in headers_text.strip().splitlines():
+                        if ":" in line:
+                            k, v = line.split(":", 1)
+                            headers_dict[k.strip()] = v.strip()
+
+            success, res_json, msg, all_rows = fetch_mabang_api_paginated(
+                url=url or "https://gwapi.mabangerp.com/api/v2",
+                appkey=payload.appkey,
+                secret=payload.secret,
+                api_name=payload.api_name,
+                version=payload.version or "1",
+                data=body_text,
+                method=method,
+                headers=headers_dict,
+                page_size=payload.page_size,
+                max_pages=payload.max_pages,
+                data_path=payload.data_path or ""
+            )
+            if not success:
+                return {"success": False, "message": msg, "data": res_json}
+            rows = all_rows
+        else:
+            if not url:
+                return {"success": False, "message": "请求 URL 不能为空"}
+                
+            headers = {}
+            if headers_text and headers_text.strip():
+                try:
+                    headers = json.loads(headers_text.strip())
+                except Exception:
+                    for line in headers_text.strip().splitlines():
+                        if ":" in line:
+                            k, v = line.split(":", 1)
+                            headers[k.strip()] = v.strip()
+                            
+            body_data = None
+            json_data = None
+            if body_text and body_text.strip():
+                try:
+                    json_data = json.loads(body_text.strip())
+                except Exception:
+                    body_data = body_text.strip()
+                    
+            resp = requests.request(method, url, headers=headers, data=body_data, json=json_data, timeout=30)
+            res_json = resp.json()
+        
+            # 数据路径提取
+            rows = res_json
+            if payload.data_path and payload.data_path.strip():
+                for p in payload.data_path.strip().split("."):
+                    if isinstance(rows, dict) and p in rows:
+                        rows = rows[p]
+                    elif isinstance(rows, list) and p.isdigit():
+                        idx = int(p)
+                        if 0 <= idx < len(rows):
+                            rows = rows[idx]
+            elif isinstance(res_json, dict) and "data" in res_json and isinstance(res_json["data"], dict) and "data" in res_json["data"]:
+                # 兼容马帮等接口自动下钻到 data.data (如 data.data 是列表或字典)
+                rows = res_json["data"]["data"]
+                        
+        if isinstance(rows, dict):
+            rows = [rows]
+        elif not isinstance(rows, list):
+            rows = [{"val": str(rows)}]
+            
+        def flatten_dict(d, parent_key='', sep='.'):
+            items = []
+            if isinstance(d, dict):
+                for k, v in d.items():
+                    new_key = f"{parent_key}{sep}{k}" if parent_key else str(k)
+                    if isinstance(v, dict):
+                        items.extend(flatten_dict(v, new_key, sep=sep).items())
+                    elif isinstance(v, list):
+                        if not v:
+                            items.append((new_key, ""))
+                        elif all(not isinstance(x, (dict, list)) for x in v):
+                            items.append((new_key, ",".join(str(x) for x in v)))
+                        else:
+                            items.append((new_key, json.dumps(v, ensure_ascii=False)))
+                    else:
+                        items.append((new_key, v))
+            else:
+                items.append((parent_key or "val", d))
+            return dict(items)
+
+        flat_rows = []
+        all_cols_set = {}
+        for r in rows:
+            if isinstance(r, dict):
+                fr = flatten_dict(r)
+                flat_rows.append(fr)
+                for k in fr.keys():
+                    all_cols_set[k] = True
+            else:
+                fr = {"val": str(r)}
+                flat_rows.append(fr)
+                all_cols_set["val"] = True
+
+        columns = list(all_cols_set.keys())
+        return {
+            "success": True,
+            "total": len(flat_rows),
+            "rows": flat_rows,
+            "columns": columns
+        }
+    except Exception as e:
+        return {"success": False, "message": f"API 请求失败: {str(e)}"}
+
+@app.post("/api/scenarios/test-manual")
+def test_scenario_manual(payload: TestManualModel):
+    import re
+    raw = payload.text or ""
+    lines = [item.strip() for item in re.split(r'[\r\n,]+', raw) if item.strip()]
+    rows = [{"订单号": item} for item in lines]
+    return {
+        "success": True,
+        "total": len(rows),
+        "rows": rows,
+        "columns": ["订单号"]
+    }
 
 @app.post("/api/scenarios/{sc_id}/run")
 def run_single_scenario(sc_id: int):

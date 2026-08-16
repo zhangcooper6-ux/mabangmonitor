@@ -29,6 +29,9 @@ def init_db():
         send_mode TEXT DEFAULT 'batch',
         order_key_field TEXT DEFAULT '订单号',
         actions_json TEXT NOT NULL,
+        data_source TEXT DEFAULT 'mysql',
+        api_config_json TEXT,
+        manual_orders_text TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
@@ -36,6 +39,26 @@ def init_db():
     # 动态尝试补全 send_mode 列 (兼容旧数据库)
     try:
         cursor.execute("ALTER TABLE scenarios ADD COLUMN send_mode TEXT DEFAULT 'batch'")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN data_source TEXT DEFAULT 'mysql'")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN api_config_json TEXT")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN manual_orders_text TEXT")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN last_incremental_time TEXT")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN cron_expr TEXT DEFAULT ''")
     except Exception:
         pass
 
