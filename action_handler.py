@@ -485,6 +485,7 @@ class ActionHandler:
 
                 total_chunk_count = len(chunks)
                 chunk_logs = []
+                failed_chunks_count = 0
 
                 for chunk_idx, chunk_rows in enumerate(chunks, start=1):
                     # 1. 提取当前批次的所有订单标识
@@ -504,7 +505,7 @@ class ActionHandler:
                     context["订单号"] = batch_keys_newline
 
                     final_url = ActionHandler.safe_format(target_url, context)
-                    logger.info(f"网页批量自动化：执行第 {chunk_idx}/{total_chunk_count} 批次 -> {final_url} (本批包含 {len(chunk_rows)} 条单号)")
+                    logger.info(f"网页批量自动化：执行第 {chunk_idx}/{total_chunk_count} 批次 -> {final_url} (系统提供/传入 {len(chunk_rows)} 条单号: {', '.join(chunk_order_keys)})")
                     page.goto(final_url, timeout=30000)
                     page.wait_for_timeout(3000)
 
@@ -514,27 +515,213 @@ class ActionHandler:
                             target_frame = f
                             break
 
+                    check_all_selector = (action_cfg.get("check_all_selector") or "").strip() or "input[type='checkbox'].check-all, .table-header input[type='checkbox']"
+                    row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip() or "tbody tr input[type='checkbox']"
+                    # 默认只统计包含 checkbox 的真正订单行 (避免马帮等 ERP 拆分商品明细导致 1 条订单占 2 个 <tr> 算成双倍行数)
+                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox'])"
+
+                    chunk_skipped_or_failed = False
+
                     for idx, step in enumerate(steps, start=1):
                         act_kind = step.get("action", "").lower()
                         selector = ActionHandler.safe_format(step.get("selector", ""), context)
                         value = ActionHandler.safe_format(step.get("value", ""), context)
 
+                        # 全局跨 Frame/主页面三阶段深度查找探针 (提升缓冲超时到 8000ms 以容忍 Ajax 渲染)
+                        def find_element_frame(sel, timeout_ms=8000):
+                            if not sel or not sel.strip():
+                                return target_frame
+                            
+                            # 1. 构造去重后的页面与框架优先级列表
+                            raw_frames = [target_frame, page] + list(page.frames)
+                            all_frames = []
+                            for f in raw_frames:
+                                if f not in all_frames:
+                                    all_frames.append(f)
+                                    
+                            # 第一阶段：极速检测 DOM 中已有的元素
+                            for f in all_frames:
+                                try:
+                                    if f.evaluate(f'''(s) => !!document.querySelector(s)''', sel):
+                                        return f
+                                except Exception:
+                                    pass
+
+                            # 第二阶段：8 秒充分隐式等待 (容忍 Ajax 表格加载渲染)
+                            for f in all_frames:
+                                try:
+                                    f.wait_for_selector(sel, state="attached", timeout=timeout_ms)
+                                    return f
+                                except Exception:
+                                    pass
+
+                            return None
+
+                        logger.info(f"网页批量自动化：正在执行步骤 {idx}/{len(steps)} -> 动作: [{act_kind}], 选择器: [{selector}]")
+                        
+                        curr_frame = find_element_frame(selector) if selector else target_frame
+                        if curr_frame:
+                            target_frame = curr_frame  # 自动同步最新的有效上下文
+
                         if act_kind in ("fill", "type"):
-                            target_frame.fill(selector, value)
-                        elif act_kind == "click":
+                            if not curr_frame:
+                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(输入) 目标元素 [{selector}] 未在主页面及任何Frame中找到，终止本批次操作(不标记防重)！"
+                                logger.error(err_msg)
+                                ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
+                                chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}元素[{selector}]未找到已终止")
+                                chunk_skipped_or_failed = True
+                                break
                             try:
-                                target_frame.click(selector, timeout=5000)
+                                curr_frame.focus(selector)
                             except Exception:
-                                target_frame.evaluate(f'''(sel) => {{
+                                pass
+                            curr_frame.fill(selector, value)
+                            # 强制派发 input, change, blur, keyup, keydown 事件，确保马帮前端 Vue/jQuery 响应式数据全面更新
+                            try:
+                                curr_frame.evaluate(f'''(args) => {{
+                                    let sel = args.sel;
+                                    let val = args.val;
                                     let el = document.querySelector(sel);
-                                    if (el) el.click();
-                                }}''', selector)
-                            page.wait_for_timeout(2000)
-                        elif act_kind == "dblclick":
-                            try:
-                                target_frame.dblclick(selector, timeout=5000)
+                                    if (el) {{
+                                        el.value = val;
+                                        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                                        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                                        el.dispatchEvent(new Event('keydown', {{ bubbles: true }}));
+                                        el.dispatchEvent(new Event('keyup', {{ bubbles: true }}));
+                                        el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+                                    }}
+                                }}''', {"sel": selector, "val": value})
                             except Exception:
-                                target_frame.evaluate(f'''(sel) => {{
+                                pass
+                            logger.info(f"网页批量自动化：步骤{idx}(输入)完成，已写入 {len(value)} 个字符并派发全套 DOM 事件")
+
+                        elif act_kind in ("click", "check_all"):
+                            is_button_tag = any(b in selector.lower() for b in ("button", "btn", "submit", "input[type='submit']", "h4"))
+                            is_not_input = not any(inp in selector.lower() for inp in ("textarea", "input[type='text']", "input[type='search']"))
+                            is_search_btn = is_button_tag and is_not_input and any(k in selector.lower() for k in ("search", "find", "query", "submit", "primary"))
+                            
+                            is_check_all_step = (
+                                (act_kind == "check_all") or
+                                (check_all_selector and selector == check_all_selector) or
+                                ("check-all" in selector.lower()) or
+                                ("order-common" in selector.lower() and "input" in selector.lower()) or
+                                ("th" in selector.lower() and "checkbox" in selector.lower())
+                            )
+                            
+                            if is_check_all_step:
+                                target_count = len(chunk_rows)
+                                
+                                # 强校验：检查全选框元素是否存在
+                                if not curr_frame:
+                                    err_msg = f"❌ [全选框缺失拦截] 第 {chunk_idx} 批次全选框 [{selector}] 在 DOM 中不存在，终止本批次(不标记防重)！"
+                                    logger.error(err_msg)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
+                                    chunk_logs.append(f"批次{chunk_idx}: 全选框[{selector}]未找到已终止")
+                                    chunk_skipped_or_failed = True
+                                    break
+
+                                # 点击全选
+                                try:
+                                    curr_frame.click(selector, timeout=3000)
+                                except Exception:
+                                    curr_frame.evaluate(f'''(sel) => {{
+                                        let el = document.querySelector(sel);
+                                        if (el) el.click();
+                                    }}''', selector)
+                                page.wait_for_timeout(1500)
+
+                                # 点击全选后，精准统计页面实际行数与已勾选复选框数量
+                                try:
+                                    actual_rows_count = curr_frame.locator(table_row_selector).count()
+                                    if actual_rows_count == 0:
+                                        actual_rows_count = curr_frame.locator(f"{row_checkbox_selector}:visible").count()
+                                except Exception:
+                                    actual_rows_count = -1
+
+                                try:
+                                    checked_count = curr_frame.locator(f"{row_checkbox_selector}:visible:checked").count()
+                                except Exception:
+                                    checked_count = -1
+
+                                check_audit_msg = f"网页批量自动化[日志审计]：第 {chunk_idx} 批次 - 系统提供单号: {target_count}条 | 页面查出记录: {actual_rows_count}条 | 确认勾选记录: {checked_count}条"
+                                logger.info(check_audit_msg)
+                                ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="check_all_audit", detail=check_audit_msg)
+
+                                # 安全比对 1：如果勾选数量为 0 条
+                                if checked_count == 0:
+                                    no_row_msg = f"网页批量自动化[安全校验]：第 {chunk_idx} 批次在页面上未勾选到任何记录(0条)，跳过本批次后续操作，不标记防重！"
+                                    logger.warning(no_row_msg)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="WARNING", action_type="check_all_audit", detail=no_row_msg)
+                                    chunk_logs.append(f"批次{chunk_idx}: 页面未勾选到记录(0条)，已安全跳过(不标记防重)")
+                                    chunk_skipped_or_failed = True
+                                    break
+
+                                # 安全比对 2：如果实际勾选数量 > 传入单号数
+                                if checked_count > target_count:
+                                    err_detail = f"❌ [高危拦截] 第 {chunk_idx} 批次页面实际勾选条数({checked_count}) 大于系统提供单号数({target_count})！疑似全选勾到了页面其他未过滤订单！已拦截并终止本批次！"
+                                    logger.error(err_detail)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="FAILED", action_type="check_all_audit", detail=err_detail)
+                                    chunk_logs.append(f"批次{chunk_idx}: 异常拦截(实际勾选{checked_count}条>传入{target_count}条)，已终止(不标记防重)")
+                                    chunk_skipped_or_failed = True
+                                    break
+                            else:
+                                # 普通点击步骤：检查元素是否存在
+                                if not curr_frame:
+                                    err_msg = f"❌ [点击元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(点击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
+                                    logger.error(err_msg)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
+                                    chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}点击元素[{selector}]未找到已终止")
+                                    chunk_skipped_or_failed = True
+                                    break
+
+                                try:
+                                    curr_frame.click(selector, timeout=5000)
+                                except Exception:
+                                    curr_frame.evaluate(f'''(sel) => {{
+                                        let el = document.querySelector(sel);
+                                        if (el) el.click();
+                                    }}''', selector)
+                                
+                                if is_search_btn:
+                                    logger.info(f"网页批量自动化：点击确认搜索按钮 [{selector}]，强力触发搜索并等待 Ajax 渲染...")
+                                    try:
+                                        curr_frame.click(selector, timeout=3000)
+                                    except Exception:
+                                        pass
+                                    # 强力触发 JS/jQuery 点击，但不使用原生 submit 破坏 Ajax 加载
+                                    try:
+                                        curr_frame.evaluate(f'''(sel) => {{
+                                            let el = document.querySelector(sel);
+                                            if (el) el.click();
+                                            if (window.$) {{
+                                                $(sel).trigger('click');
+                                            }}
+                                        }}''', selector)
+                                    except Exception:
+                                        pass
+                                    page.wait_for_timeout(4000)
+                                else:
+                                    page.wait_for_timeout(2000)
+                        elif act_kind == "dblclick":
+                            # 双击前增加隐式等待，给 DOM 渲染提供最多 10 秒缓冲
+                            try:
+                                if curr_frame:
+                                    curr_frame.wait_for_selector(selector, state="visible", timeout=10000)
+                            except Exception:
+                                pass
+
+                            if not curr_frame:
+                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx} 批次步骤{idx}(双击) 目标元素 [{selector}] 未找到，终止本批次操作(不标记防重)！"
+                                logger.error(err_msg)
+                                ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
+                                chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}双击元素[{selector}]未找到已终止")
+                                chunk_skipped_or_failed = True
+                                break
+
+                            try:
+                                curr_frame.dblclick(selector, timeout=5000)
+                            except Exception:
+                                curr_frame.evaluate(f'''(sel) => {{
                                     let el = document.querySelector(sel);
                                     if (el) {{
                                         let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
@@ -542,17 +729,28 @@ class ActionHandler:
                                     }}
                                 }}''', selector)
                             page.wait_for_timeout(2000)
-                        elif act_kind == "wait":
-                            wait_ms = int(value) if str(value).isdigit() else 2000
+                        elif act_kind in ("wait", "sleep"):
+                            wait_ms = int(value) if (str(value).isdigit() and int(value) > 0) else 2000
+                            logger.info(f"网页批量自动化：执行显式等待节点 ({wait_ms} ms)")
                             page.wait_for_timeout(wait_ms)
 
-                    chunk_logs.append(f"批次{chunk_idx}: {len(chunk_rows)}条完成")
+                    if chunk_skipped_or_failed:
+                        failed_chunks_count += 1
+                        # 记录此批次单号为失败/未处理，以便 monitor_engine 识别不写入防重文件
+                        for r in chunk_rows:
+                            r["_web_batch_failed"] = True
+                    else:
+                        chunk_logs.append(f"批次{chunk_idx}: 传入{len(chunk_rows)}条/成功执行完成")
+                        logger.info(f"网页批量自动化：第 {chunk_idx}/{total_chunk_count} 批次执行完成 (包含单号: {', '.join(chunk_order_keys)})")
 
                 browser.close()
-                detail_msg = f"网页批量自动化成功处理共 {len(rows)} 条订单 (分为 {total_chunk_count} 批次)"
+                detail_msg = f"网页批量自动化处理共 {len(rows)} 条订单 (分为 {total_chunk_count} 批次: {'; '.join(chunk_logs)})"
                 return True, detail_msg
         except ImportError:
-            return True, f"模拟网页批量分批自动化触发 (共 {len(rows)} 条单号，分为 {len(chunks)} 批)"
+            # 记录缺少 playwright 库时的详细批次日志
+            chunk_details = [f"批次{idx}: 传入{len(c)}条单号" for idx, c in enumerate(chunks, start=1)]
+            logger.info(f"网页批量自动化(模拟模式)：已分批分割 {len(chunks)} 批次，每批详情: {'; '.join(chunk_details)}")
+            return True, f"模拟网页批量分批自动化触发 (共 {len(rows)} 条单号，分为 {len(chunks)} 批: {'; '.join(chunk_details)})"
         except Exception as e:
             msg = f"网页批量自动化执行异常: {e}"
             logger.error(msg)

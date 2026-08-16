@@ -272,6 +272,11 @@ class OrderMonitorEngine:
 
             # 3. 逐单处理单笔 Action (API / 普通逐单网页自动化)，并实时记录防重
             for order_key, row in unprocessed:
+                # 若网页批量自动化尝试失败/未找到记录/超选终止，则此订单不纳入防重文件
+                if row.get("_web_batch_failed") is True:
+                    logger.warning(f"订单 [{order_key}] 因网页批量自动化执行异常/零记录/超选拦截，跳过防重标记！")
+                    continue
+
                 other_success = True
                 if single_actions:
                     for action in single_actions:
