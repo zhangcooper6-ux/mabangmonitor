@@ -19,3 +19,6 @@ static/exports/*.xlsx
 .idea/
 .DS_Store
 Thumbs.db
+
+#log
+*.log
