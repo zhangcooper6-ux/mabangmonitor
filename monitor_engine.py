@@ -149,8 +149,15 @@ class OrderMonitorEngine:
                 # 自动提取增量更新字段的最大值，更新 last_incremental_time
                 if incremental_field and rows:
                     max_time_val = None
+                    # 常见时间字段候选列表（如果配置的 incremental_field 是 updateTimeStart 等请求参数名，自动降级兼容返回字段）
+                    candidate_fields = [incremental_field, "updateTime", "update_time", "operTime", "createDate", "paidTime", "created_at", "timestamp", "time"]
+                    
                     for r in rows:
-                        val = r.get(incremental_field)
+                        val = None
+                        for field_name in candidate_fields:
+                            if field_name in r and r[field_name] is not None:
+                                val = r[field_name]
+                                break
                         if val is not None:
                             val_str = str(val).strip()
                             if not max_time_val or val_str > max_time_val:
