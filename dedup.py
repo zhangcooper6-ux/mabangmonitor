@@ -1,6 +1,7 @@
 import json
 import os
 import time
+import datetime
 import logging
 from typing import Set
 
@@ -46,12 +47,14 @@ class DedupManager:
         unique_id = f"{scenario_name}:{order_key}"
         return unique_id in self.processed_keys
 
-    def mark_processed(self, scenario_name: str, order_key: str, shop_name: str = "", user_name: str = ""):
-        """标记该场景下的订单已被处理，可附带店铺名称与责任人"""
+    def mark_processed(self, scenario_name: str, order_key: str, shop_name: str = "", user_name: str = "", created_at: str = ""):
+        """标记该场景下的订单已被处理，可附带店铺名称、责任人与创建时间(仅做参考)"""
         unique_id = f"{scenario_name}:{order_key}"
         self.processed_keys.add(unique_id)
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.processed_records[unique_id] = {
             "timestamp": time.time(),
+            "created_at": created_at or now_str,
             "shop_name": shop_name or "",
             "user_name": user_name or ""
         }
