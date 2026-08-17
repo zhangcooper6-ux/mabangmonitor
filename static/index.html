@@ -207,12 +207,15 @@
                 <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
-                <el-input v-model="dedupSearchKey" placeholder="搜索单号/店铺/责任人 (双击或点击右侧按键打开多行粘贴框)..." size="small" clearable class="w-80" @dblclick="openBatchSearchModal"></el-input>
+                <el-input v-model="dedupSearchKey" placeholder="搜索单号/店铺/责任人 (双击打开多行粘贴框)..." size="small" clearable class="w-80" @dblclick="openBatchSearchModal"></el-input>
                 <el-button type="primary" size="small" plain icon="Search" @click="openBatchSearchModal">多行批量搜索</el-button>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
                 <span class="text-xs text-gray-500 font-medium pl-2">显示 {{ filteredDedupItems.length }} / {{ dedupCount }} 条记录</span>
               </div>
-              <div class="space-x-2">
+              <div class="space-x-2 flex items-center">
+                <el-button v-if="selectedDedupRows.length" type="danger" size="small" icon="Delete" @click="batchDeleteDedup">
+                  批量删除选中 (已选 {{ selectedDedupRows.length }} 条)
+                </el-button>
                 <el-button type="success" size="small" icon="Download" plain @click="exportDedupRecords">导出 Excel</el-button>
                 <el-button type="primary" size="small" icon="Plus" @click="openAddDedupModal">批量添加防重</el-button>
                 <el-button type="info" size="small" plain @click="fetchDedup">刷新记录</el-button>
@@ -220,7 +223,8 @@
               </div>
             </div>
 
-            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500">
+            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500" @selection-change="handleDedupSelectionChange">
+              <el-table-column type="selection" width="50" align="center"></el-table-column>
               <el-table-column label="场景名称" width="200">
                 <template #default="scope">
                   <span class="font-semibold text-gray-700">{{ scope.row.scenario_name }}</span>
@@ -760,6 +764,37 @@
         const dedupItems = ref([]);
         const dedupFilterScenario = ref('');
         const dedupSearchKey = ref('');
+        const selectedDedupRows = ref([]);
+
+        const handleDedupSelectionChange = (val) => {
+          selectedDedupRows.value = val || [];
+        };
+
+        const batchDeleteDedup = async () => {
+          if (!selectedDedupRows.value.length) return;
+          ElementPlus.ElMessageBox.confirm(
+            `确定要批量删除选中的 ${selectedDedupRows.value.length} 条防重记录吗？`,
+            '警告',
+            {
+              confirmButtonText: '确定删除',
+              cancelButtonText: '取消',
+              type: 'warning',
+            }
+          ).then(async () => {
+            try {
+              const payloadItems = selectedDedupRows.value.map(row => ({
+                scenario_name: row.scenario_name,
+                order_key: row.order_key
+              }));
+              const res = await axios.post('/api/dedup/batch-remove', { items: payloadItems });
+              ElementPlus.ElMessage.success(res.data.message || '已成功批量删除选中记录');
+              selectedDedupRows.value = [];
+              fetchDedup();
+            } catch(e) {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '批量删除失败');
+            }
+          }).catch(() => {});
+        };
 
         const filteredDedupItems = computed(() => {
           if (!Array.isArray(dedupItems.value)) return [];
@@ -1405,6 +1440,9 @@
           logs,
           dedupCount,
           dedupItems,
+          selectedDedupRows,
+          handleDedupSelectionChange,
+          batchDeleteDedup,
           scenarioModalVisible,
           configModalVisible,
           shopModalVisible,

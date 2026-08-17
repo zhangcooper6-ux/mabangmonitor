@@ -572,6 +572,22 @@ def add_dedup_item(payload: Dict[str, Any]):
 
     return {"status": "ok", "message": f"成功为场景 [{scenario_name}] 批量添加 {added_count} 条防重记录", "count": added_count}
 
+@app.post("/api/dedup/batch-remove")
+def batch_remove_dedup_items(payload: Dict[str, Any]):
+    items = payload.get("items", [])
+    if not items or not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="缺失有效的 items 列表")
+    
+    deleted_count = 0
+    for item in items:
+        if isinstance(item, dict):
+            s_name = str(item.get("scenario_name", "")).strip()
+            o_key = str(item.get("order_key", "")).strip()
+            if s_name and o_key:
+                if engine.dedup_manager.remove_record(s_name, o_key):
+                    deleted_count += 1
+    return {"status": "ok", "message": f"成功批量删除 {deleted_count} 条防重记录", "count": deleted_count}
+
 @app.post("/api/dedup/remove-item")
 def remove_dedup_item(payload: Dict[str, str]):
     scenario_name = payload.get("scenario_name", "").strip()
