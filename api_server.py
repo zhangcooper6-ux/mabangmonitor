@@ -478,6 +478,14 @@ def get_dedup_records():
             user_name = "-"
 
         created_at = info.get("created_at", "") if isinstance(info, dict) else ""
+        record_time = ""
+        if isinstance(info, dict):
+            record_time = info.get("record_time", "")
+            if not record_time and info.get("timestamp"):
+                try:
+                    record_time = datetime.datetime.fromtimestamp(info["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
+                except Exception:
+                    record_time = ""
 
         items.append({
             "scenario_name": s_name, 
@@ -485,6 +493,7 @@ def get_dedup_records():
             "shop_name": shop_name,
             "user_name": user_name,
             "created_at": created_at,
+            "record_time": record_time or "-",
             "raw": r
         })
     return {"total": len(items), "items": items}
@@ -515,6 +524,14 @@ def export_dedup_records(scenario_name: str = None, search_key: str = None):
             user_name = shop_map.get(shop_name, "未绑定")
 
         created_at = info.get("created_at", "") if isinstance(info, dict) else ""
+        record_time = ""
+        if isinstance(info, dict):
+            record_time = info.get("record_time", "")
+            if not record_time and info.get("timestamp"):
+                try:
+                    record_time = datetime.datetime.fromtimestamp(info["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
+                except Exception:
+                    record_time = ""
 
         # 筛选逻辑
         if scenario_name and s_name != scenario_name:
@@ -534,7 +551,8 @@ def export_dedup_records(scenario_name: str = None, search_key: str = None):
             "订单标识(单号)": o_key,
             "店铺名称": shop_name or "-",
             "责任人": user_name or "-",
-            "创建时间": created_at or "-"
+            "订单创建时间": created_at or "-",
+            "写入防重时间": record_time or "-"
         })
 
     if not rows:

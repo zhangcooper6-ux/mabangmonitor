@@ -54,7 +54,8 @@ class DedupManager:
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.processed_records[unique_id] = {
             "timestamp": time.time(),
-            "created_at": created_at or now_str,
+            "record_time": now_str,
+            "created_at": created_at or "-",
             "shop_name": shop_name or "",
             "user_name": user_name or ""
         }
