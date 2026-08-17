@@ -241,6 +241,11 @@
                   <el-tag v-else type="info" size="small">{{ scope.row.user_name || '-' }}</el-tag>
                 </template>
               </el-table-column>
+              <el-table-column label="创建时间" width="160" align="center">
+                <template #default="scope">
+                  <span class="text-xs font-mono text-gray-600">{{ scope.row.created_at || '-' }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="操作" width="120" align="center">
                 <template #default="scope">
                   <el-button size="small" type="danger" link @click="removeSingleDedup(scope.row)">删除防重记录</el-button>

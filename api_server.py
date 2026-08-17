@@ -477,11 +477,14 @@ def get_dedup_records():
             shop_name = "-"
             user_name = "-"
 
+        created_at = info.get("created_at", "") if isinstance(info, dict) else ""
+
         items.append({
             "scenario_name": s_name, 
             "order_key": o_key, 
             "shop_name": shop_name,
             "user_name": user_name,
+            "created_at": created_at,
             "raw": r
         })
     return {"total": len(items), "items": items}
@@ -511,6 +514,8 @@ def export_dedup_records(scenario_name: str = None, search_key: str = None):
         if shop_name and not user_name:
             user_name = shop_map.get(shop_name, "未绑定")
 
+        created_at = info.get("created_at", "") if isinstance(info, dict) else ""
+
         # 筛选逻辑
         if scenario_name and s_name != scenario_name:
             continue
@@ -521,7 +526,8 @@ def export_dedup_records(scenario_name: str = None, search_key: str = None):
             "场景名称": s_name, 
             "订单标识(单号)": o_key,
             "店铺名称": shop_name or "-",
-            "责任人": user_name or "-"
+            "责任人": user_name or "-",
+            "创建时间": created_at or "-"
         })
 
     if not rows:
