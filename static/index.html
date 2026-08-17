@@ -223,35 +223,35 @@
               </div>
             </div>
 
-            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500" @selection-change="handleDedupSelectionChange">
+            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500" @selection-change="handleDedupSelectionChange" :default-sort="{ prop: 'record_time', order: 'descending' }">
               <el-table-column type="selection" width="50" align="center"></el-table-column>
-              <el-table-column label="场景名称" width="200">
+              <el-table-column prop="scenario_name" label="场景名称" width="200" sortable>
                 <template #default="scope">
                   <span class="font-semibold text-gray-700">{{ scope.row.scenario_name }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="订单标识 (单号)" min-width="200">
+              <el-table-column prop="order_key" label="订单标识 (单号)" min-width="200" sortable>
                 <template #default="scope">
                   <code class="bg-gray-100 px-2 py-1 rounded text-blue-700 font-mono text-xs">{{ scope.row.order_key }}</code>
                 </template>
               </el-table-column>
-              <el-table-column label="店铺名称" width="180">
+              <el-table-column prop="shop_name" label="店铺名称" width="180" sortable>
                 <template #default="scope">
                   <span class="text-gray-800 font-medium">{{ scope.row.shop_name || '-' }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="责任人" width="140" align="center">
+              <el-table-column prop="user_name" label="责任人" width="140" align="center" sortable>
                 <template #default="scope">
                   <el-tag v-if="scope.row.user_name && scope.row.user_name !== '未绑定' && scope.row.user_name !== '-'" type="success" size="small">{{ scope.row.user_name }}</el-tag>
                   <el-tag v-else type="info" size="small">{{ scope.row.user_name || '-' }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="订单创建时间" width="160" align="center">
+              <el-table-column prop="created_at" label="订单创建时间" width="160" align="center" sortable>
                 <template #default="scope">
                   <span class="text-xs font-mono text-gray-600">{{ scope.row.created_at || '-' }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="写入防重时间" width="160" align="center">
+              <el-table-column prop="record_time" label="写入防重时间" width="160" align="center" sortable>
                 <template #default="scope">
                   <span class="text-xs font-mono text-blue-600 font-semibold">{{ scope.row.record_time || '-' }}</span>
                 </template>
