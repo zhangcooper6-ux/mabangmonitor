@@ -519,8 +519,15 @@ def export_dedup_records(scenario_name: str = None, search_key: str = None):
         # 筛选逻辑
         if scenario_name and s_name != scenario_name:
             continue
-        if search_key and (search_key.lower() not in o_key.lower() and search_key.lower() not in shop_name.lower() and search_key.lower() not in user_name.lower()):
-            continue
+        if search_key:
+            tokens = [t.strip().lower() for t in re.split(r'[\n,\s;，；]+', search_key) if t.strip()]
+            if tokens:
+                o_lower = o_key.lower()
+                s_lower = shop_name.lower()
+                u_lower = user_name.lower()
+                matched = any(t in o_lower or t in s_lower or t in u_lower for t in tokens)
+                if not matched:
+                    continue
 
         rows.append({
             "场景名称": s_name, 

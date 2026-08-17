@@ -207,7 +207,7 @@
                 <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
-                <el-input v-model="dedupSearchKey" placeholder="搜索单号、店铺或责任人..." size="small" clearable class="w-56"></el-input>
+                <el-input v-model="dedupSearchKey" placeholder="搜索单号、店铺、责任人(支持多项逗号/换行分隔)..." size="small" clearable class="w-72"></el-input>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
                 <span class="text-xs text-gray-500 font-medium pl-2">显示 {{ filteredDedupItems.length }} / {{ dedupCount }} 条记录</span>
               </div>
@@ -743,11 +743,23 @@
             const shopName = item.shop_name || '';
             const userName = item.user_name || '';
             const matchScenario = !dedupFilterScenario.value || scenarioName === dedupFilterScenario.value;
-            const searchVal = dedupSearchKey.value.toLowerCase();
-            const matchKey = !dedupSearchKey.value || 
-                             orderKey.toLowerCase().includes(searchVal) ||
-                             shopName.toLowerCase().includes(searchVal) ||
-                             userName.toLowerCase().includes(searchVal);
+            
+            const rawSearch = (dedupSearchKey.value || '').trim();
+            if (!rawSearch) return matchScenario;
+
+            // 支持换行、空格、中英文逗号、分号分隔多项关键词
+            const tokens = rawSearch.split(/[\n,\s;，；]+/).map(t => t.trim().toLowerCase()).filter(Boolean);
+            if (tokens.length === 0) return matchScenario;
+
+            // 只要匹配 tokens 中的任意一项即可（包含单号、店铺名称、责任人）
+            const oKey = orderKey.toLowerCase();
+            const sName = shopName.toLowerCase();
+            const uName = userName.toLowerCase();
+
+            const matchKey = tokens.some(token => 
+              oKey.includes(token) || sName.includes(token) || uName.includes(token)
+            );
+
             return matchScenario && matchKey;
           });
         });
