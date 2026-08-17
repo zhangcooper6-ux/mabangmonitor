@@ -207,7 +207,8 @@
                 <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
-                <el-input v-model="dedupSearchKey" placeholder="搜索单号、店铺、责任人(支持多项逗号/换行分隔)..." size="small" clearable class="w-72"></el-input>
+                <el-input v-model="dedupSearchKey" placeholder="搜索单号/店铺/责任人 (双击或点击右侧按键打开多行粘贴框)..." size="small" clearable class="w-80" @dblclick="openBatchSearchModal"></el-input>
+                <el-button type="primary" size="small" plain icon="Search" @click="openBatchSearchModal">多行批量搜索</el-button>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
                 <span class="text-xs text-gray-500 font-medium pl-2">显示 {{ filteredDedupItems.length }} / {{ dedupCount }} 条记录</span>
               </div>
@@ -259,7 +260,33 @@
 
     </div>
 
-    <!-- 店铺责任人绑定 Modal -->
+    <!-- 批量搜索防重 Dialog Modal -->
+    <el-dialog v-model="batchSearchModalVisible" title="🔍 防重记录 - 批量粘贴搜索" width="600px" destroy-on-close>
+      <div class="space-y-3">
+        <div class="flex justify-between items-center bg-blue-50 p-2.5 rounded text-xs text-blue-800 border border-blue-100">
+          <span>💡 提示：在上方框内批量粘贴单号、店铺或责任人（<strong>每行一条记录</strong>），点击“确定搜索”即可在列表中筛选出来。</span>
+          <el-button type="info" link size="small" @click="batchSearchInput = ''">清空文本框</el-button>
+        </div>
+        <div>
+          <el-input
+            type="textarea"
+            :rows="12"
+            v-model="batchSearchInput"
+            placeholder="请在此粘贴或输入单号列表（每行一条记录）&#10;例如：&#10;2021132717001&#10;2021132717002&#10;2021132717003"
+            class="font-mono text-xs"
+          ></el-input>
+        </div>
+        <div class="flex justify-between items-center text-xs text-gray-500">
+          <span>当前输入条数: <strong class="text-blue-600 font-bold">{{ batchSearchTokensCount }}</strong> 条</span>
+          <span v-if="dedupSearchKey" class="text-gray-400">已激活批量搜索条件</span>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="batchSearchModalVisible = false">取消</el-button>
+        <el-button type="warning" plain @click="clearBatchSearch">重置/清空搜索</el-button>
+        <el-button type="primary" icon="Search" @click="confirmBatchSearch">确定搜索</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="shopModalVisible" :title="shopEditForm.id ? '编辑店铺责任人' : '添加店铺责任人绑定'" width="550px">
       <el-form :model="shopEditForm" label-width="140px">
         <el-form-item label="店铺名称 (ShopName)" required>
@@ -768,6 +795,31 @@
         const configModalVisible = ref(false);
         const shopModalVisible = ref(false);
         const addDedupModalVisible = ref(false);
+        const batchSearchModalVisible = ref(false);
+        const batchSearchInput = ref('');
+
+        const batchSearchTokensCount = computed(() => {
+          if (!batchSearchInput.value) return 0;
+          return batchSearchInput.value.split(/[\n,\s;，；]+/).map(t => t.trim()).filter(Boolean).length;
+        });
+
+        const openBatchSearchModal = () => {
+          batchSearchInput.value = dedupSearchKey.value || '';
+          batchSearchModalVisible.value = true;
+        };
+
+        const confirmBatchSearch = () => {
+          dedupSearchKey.value = batchSearchInput.value;
+          batchSearchModalVisible.value = false;
+          ElementPlus.ElMessage.success(`已应用批量搜索关键词 (${batchSearchTokensCount.value} 条)`);
+        };
+
+        const clearBatchSearch = () => {
+          batchSearchInput.value = '';
+          dedupSearchKey.value = '';
+          batchSearchModalVisible.value = false;
+          ElementPlus.ElMessage.info('已重置搜索条件');
+        };
 
         const addDedupForm = ref({
           scenario_name: '',
@@ -1358,6 +1410,12 @@
           shopModalVisible,
           addDedupModalVisible,
           addDedupForm,
+          batchSearchModalVisible,
+          batchSearchInput,
+          batchSearchTokensCount,
+          openBatchSearchModal,
+          confirmBatchSearch,
+          clearBatchSearch,
           openAddDedupModal,
           submitAddDedup,
           runningAll,
