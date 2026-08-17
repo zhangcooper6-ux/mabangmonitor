@@ -332,6 +332,7 @@ class OrderMonitorEngine:
 
             # 首次启动未运行过，立即运行一次并记录基准点
             if last_run == 0:
+                self.scenario_last_run[sc_id] = current_time
                 return True
 
             last_dt = datetime.datetime.fromtimestamp(last_run)
