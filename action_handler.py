@@ -101,10 +101,17 @@ class ActionHandler:
 
         # 3. 构建前 5 条抽查预览文本
         preview_text = ""
+        is_stock_scenario = any("warehouseName" in r or "stockSku" in r for r in rows)
         for idx, r in enumerate(rows[:5], start=1):
-            ord_id = r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]
-            shp = r.get("店铺名称") or r.get("shopName") or ""
-            preview_text += f"{idx}. 订单号: `{ord_id}` | 店铺: {shp}\n"
+            if is_stock_scenario:
+                sku_val = r.get("stockSku") or r.get("stock_sku") or r.get("sku") or "-"
+                wh_val = r.get("warehouseName") or r.get("warehouse_name") or "-"
+                qty_val = r.get("availableStockQuantity") if r.get("availableStockQuantity") is not None else r.get("stockQuantity", "-")
+                preview_text += f"{idx}. SKU: `{sku_val}` | 仓库: {wh_val} | 可用库存: <font color='red'>**{qty_val}**</font>\n"
+            else:
+                ord_id = r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]
+                shp = r.get("店铺名称") or r.get("shopName") or ""
+                preview_text += f"{idx}. 订单号: `{ord_id}` | 店铺: {shp}\n"
         if total_count > 5:
             preview_text += f"…… (共 {total_count} 条，完整明细见导出的 Excel 文件)\n"
 
@@ -164,11 +171,12 @@ class ActionHandler:
                 ]
             })
 
+        header_count_text = f"(共 {total_count} 条)" if is_stock_scenario else f"(共 {total_count} 单)"
         payload = {
             "msg_type": "interactive",
             "card": {
                 "header": {
-                    "title": {"tag": "plain_text", "content": f"📊 {title} (共 {total_count} 单)"},
+                    "title": {"tag": "plain_text", "content": f"📊 {title} {header_count_text}"},
                     "template": action_cfg.get("card_color", "orange")
                 },
                 "elements": elements

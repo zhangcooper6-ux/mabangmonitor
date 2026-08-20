@@ -194,7 +194,27 @@ def fetch_mabang_api_paginated(
         if isinstance(extracted, dict):
             page_rows = [extracted]
         elif isinstance(extracted, list):
-            page_rows = [r for r in extracted if isinstance(r, dict)]
+            page_rows = []
+            for item in extracted:
+                if isinstance(item, dict):
+                    # 如果元素中包含 warehouseList 或 warehouse_list 嵌套列表，按 [仓库 + SKU] 进行展开扁平化处理
+                    wh_list = item.get("warehouseList") or item.get("warehouse_list") or item.get("warehouses")
+                    if isinstance(wh_list, list) and len(wh_list) > 0:
+                        stock_sku = item.get("stockSku") or item.get("stock_sku") or item.get("sku") or ""
+                        grid_code = item.get("gridCode") or item.get("grid_code") or ""
+                        for wh in wh_list:
+                            if isinstance(wh, dict):
+                                flat_item = dict(item)
+                                # 填充/覆盖仓库层级字段
+                                flat_item.update(wh)
+                                flat_item["stockSku"] = stock_sku
+                                flat_item["gridCode"] = wh.get("gridCode") or grid_code
+                                # 构造组合告警唯一 Key (例如 1098383-3000446)
+                                wh_id = wh.get("warehouseId") or wh.get("warehouse_id") or ""
+                                flat_item["stock_key"] = f"{wh_id}-{stock_sku}" if wh_id and stock_sku else stock_sku
+                                page_rows.append(flat_item)
+                    else:
+                        page_rows.append(item)
         else:
             page_rows = [{"val": str(extracted)}]
 

@@ -67,7 +67,6 @@ class OrderMonitorEngine:
 
                 # 格式化 {NOW} 占位符 (按设定的 incremental_fmt 转换为当前时间)
                 now_dt = datetime.datetime.now()
-                now_dt = datetime.datetime.now()
                 from time_utils import replace_time_placeholders
 
                 # 变量占位符替换 (使用 time_utils 通用替换逻辑，支持固定及动态 PAST_ 占位符)
@@ -142,7 +141,24 @@ class OrderMonitorEngine:
                 if isinstance(extracted, dict):
                     rows = [extracted]
                 elif isinstance(extracted, list):
-                    rows = [r for r in extracted if isinstance(r, dict)]
+                    rows = []
+                    for item in extracted:
+                        if isinstance(item, dict):
+                            wh_list = item.get("warehouseList") or item.get("warehouse_list") or item.get("warehouses")
+                            if isinstance(wh_list, list) and len(wh_list) > 0:
+                                stock_sku = item.get("stockSku") or item.get("stock_sku") or item.get("sku") or ""
+                                grid_code = item.get("gridCode") or item.get("grid_code") or ""
+                                for wh in wh_list:
+                                    if isinstance(wh, dict):
+                                        flat_item = dict(item)
+                                        flat_item.update(wh)
+                                        flat_item["stockSku"] = stock_sku
+                                        flat_item["gridCode"] = wh.get("gridCode") or grid_code
+                                        wh_id = wh.get("warehouseId") or wh.get("warehouse_id") or ""
+                                        flat_item["stock_key"] = f"{wh_id}-{stock_sku}" if wh_id and stock_sku else stock_sku
+                                        rows.append(flat_item)
+                            else:
+                                rows.append(item)
                 else:
                     rows = [{"val": str(extracted)}]
 
@@ -205,13 +221,66 @@ class OrderMonitorEngine:
         order_key_field = scenario.get("order_key_field", "订单号")
 
         logger.info(f"场景 [{name}] 查出 {len(rows)} 条符合条件的数据")
-        
-        # 1. 过滤出本次查询中未处理过的增量订单
-        unprocessed = []
-        for row in rows:
-            order_key = str(row.get(order_key_field) or row.get("platformOrderId") or row.get("order_sn") or row.get("id") or list(row.values())[0])
-            if not self.dedup_manager.is_processed(name, order_key):
-                unprocessed.append((order_key, row))
+
+        # 针对库存预警场景的动态水位解锁与防重判定 (方案三)
+        is_stock_scenario = any("stockSku" in r or "stock_key" in r for r in rows)
+        if is_stock_scenario:
+            import sqlite3
+            conn = sqlite3.connect('d:/mabangmonitor/monitor_app.db')
+            cursor = conn.cursor()
+            
+            # 读取设置的水位阈值限制 (默认 < 10)
+            threshold = int(scenario.get("stock_threshold", 10))
+            
+            unprocessed = []
+            for row in rows:
+                stock_key = str(row.get("stock_key") or row.get("stockSku") or "")
+                wh_id = str(row.get("warehouseId") or row.get("warehouse_id") or "")
+                sku = str(row.get("stockSku") or row.get("stock_sku") or "")
+                
+                # 取得可用库存/物理库存
+                avail_qty = row.get("availableStockQuantity")
+                if avail_qty is None:
+                    avail_qty = row.get("stockQuantity", 0)
+                else:
+                    avail_qty = int(avail_qty)
+                    
+                # 查询当前仓库+SKU的在库告警状态
+                cursor.execute(
+                    "SELECT is_alerted, last_stock FROM stock_water_level_state WHERE scenario_name = ? AND stock_key = ?",
+                    (name, stock_key)
+                )
+                state_record = cursor.fetchone()
+                
+                if avail_qty < threshold:
+                    # 低于水位
+                    if not state_record or state_record[0] == 0:
+                        # 处于未告警/已恢复解锁状态，首次跌破水位，触发告警！
+                        unprocessed.append((stock_key, row))
+                        cursor.execute(
+                            "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
+                            (name, stock_key, wh_id, sku, avail_qty)
+                        )
+                    else:
+                        # 已经处于告警状态，且库存依然低于水位，不重复告警轰炸
+                        logger.info(f"SKU [{stock_key}] 库存 {avail_qty} 低于阈值 {threshold}，但当前处于锁定状态，跳过重复告警。")
+                else:
+                    # 库存恢复到水位以上 (补货完成)，自动解锁！
+                    if state_record and state_record[0] == 1:
+                        logger.info(f"🎉 SKU [{stock_key}] 库存已恢复至 {avail_qty} (>= {threshold})，解封重置状态！")
+                        cursor.execute(
+                            "UPDATE stock_water_level_state SET is_alerted = 0, last_stock = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?",
+                            (avail_qty, name, stock_key)
+                        )
+            conn.commit()
+            conn.close()
+        else:
+            # 1. 过滤出本次查询中未处理过的增量订单/数据项
+            unprocessed = []
+            for row in rows:
+                order_key = str(row.get(order_key_field) or row.get("stock_key") or row.get("platformOrderId") or row.get("order_sn") or row.get("id") or list(row.values())[0])
+                if not self.dedup_manager.is_processed(name, order_key):
+                    unprocessed.append((order_key, row))
 
         if not unprocessed:
             logger.info(f"场景 [{name}] 无新增未处理订单。")
