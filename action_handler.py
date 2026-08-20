@@ -474,7 +474,7 @@ class ActionHandler:
 
                 if login_url:
                     logger.info(f"网页批量自动化：准备执行自动登录 -> {login_url}")
-                    page.goto(login_url, timeout=30000)
+                    page.goto(login_url, wait_until="domcontentloaded", timeout=45000)
                     if username and username_selector:
                         page.fill(username_selector, username)
                     if password and password_selector:
@@ -506,7 +506,7 @@ class ActionHandler:
 
                     final_url = ActionHandler.safe_format(target_url, context)
                     logger.info(f"网页批量自动化：执行第 {chunk_idx}/{total_chunk_count} 批次 -> {final_url} (系统提供/传入 {len(chunk_rows)} 条单号: {', '.join(chunk_order_keys)})")
-                    page.goto(final_url, timeout=30000)
+                    page.goto(final_url, wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(3000)
 
                     target_frame = page
