@@ -178,22 +178,37 @@
 
           <!-- Tab 3: 触发与运行日志 -->
           <el-tab-pane label="📜 运行与触发日志" name="logs">
-            <div class="py-4 flex justify-between items-center">
-              <span class="text-gray-600 text-sm">显示系统监控触发订单并执行 Action 的明细审计日志。</span>
-              <el-button type="info" plain size="small" @click="fetchLogs">刷新日志</el-button>
+            <div class="py-4 flex flex-wrap justify-between items-center gap-2">
+              <div class="flex items-center space-x-2">
+                <el-select v-model="logFilterScenario" placeholder="按触发场景筛选" size="small" clearable class="w-48" @change="fetchLogs">
+                  <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+                </el-select>
+                <el-select v-model="logFilterStatus" placeholder="按执行状态筛选" size="small" clearable class="w-36" @change="fetchLogs">
+                  <el-option label="SUCCESS (成功)" value="SUCCESS"></el-option>
+                  <el-option label="FAILED (失败)" value="FAILED"></el-option>
+                  <el-option label="WARNING (警告)" value="WARNING"></el-option>
+                </el-select>
+                <el-input v-model="logSearchOrderKey" placeholder="搜索订单标识Key/单号..." size="small" clearable class="w-60" @keyup.enter="fetchLogs" @clear="fetchLogs"></el-input>
+                <el-button type="primary" size="small" icon="Search" @click="fetchLogs">查询日志</el-button>
+                <el-button type="info" plain size="small" @click="resetLogFilters">重置条件</el-button>
+              </div>
+              <div class="flex items-center space-x-2">
+                <span class="text-xs text-gray-500 font-medium">共查出 {{ logs.length }} 条日志</span>
+                <el-button type="info" plain size="small" icon="Refresh" @click="fetchLogs">刷新</el-button>
+              </div>
             </div>
             <el-table :data="logs" border stripe class="w-full" max-height="500">
-              <el-table-column prop="executed_at" label="触发时间" width="170" align="center"></el-table-column>
-              <el-table-column prop="scenario_name" label="触发展景" width="180"></el-table-column>
-              <el-table-column prop="order_key" label="订单标识Key" width="180" align="center"></el-table-column>
-              <el-table-column prop="action_type" label="Action类型" width="110" align="center">
+              <el-table-column prop="executed_at" label="触发时间" width="170" align="center" sortable></el-table-column>
+              <el-table-column prop="scenario_name" label="触发场景" width="180" sortable></el-table-column>
+              <el-table-column prop="order_key" label="订单标识Key" width="180" align="center" sortable></el-table-column>
+              <el-table-column prop="action_type" label="Action类型" width="120" align="center" sortable>
                 <template #default="s">
-                  <el-tag :type="s.row.action_type === 'feishu' ? 'success' : 'warning'" size="small">{{ s.row.action_type }}</el-tag>
+                  <el-tag :type="s.row.action_type === 'feishu' ? 'success' : (s.row.action_type === 'check_all_audit' ? 'info' : 'warning')" size="small">{{ s.row.action_type }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="status" label="状态" width="100" align="center">
+              <el-table-column prop="status" label="状态" width="100" align="center" sortable>
                 <template #default="s">
-                  <el-tag :type="s.row.status === 'SUCCESS' ? 'success' : 'danger'" size="small">{{ s.row.status }}</el-tag>
+                  <el-tag :type="s.row.status === 'SUCCESS' ? 'success' : (s.row.status === 'WARNING' ? 'warning' : 'danger')" size="small">{{ s.row.status }}</el-tag>
                 </template>
               </el-table-column>
               <el-table-column prop="detail" label="执行结果详情" min-width="250"></el-table-column>
@@ -765,6 +780,9 @@
         const shopMappings = ref([]);
         const loadingScenarios = ref(false);
         const logs = ref([]);
+        const logFilterScenario = ref('');
+        const logFilterStatus = ref('');
+        const logSearchOrderKey = ref('');
         const dedupCount = ref(0);
         const dedupItems = ref([]);
         const dedupFilterScenario = ref('');
@@ -1088,8 +1106,23 @@
         };
 
         const fetchLogs = async () => {
-          const res = await axios.get('/api/logs');
-          logs.value = res.data;
+          try {
+            const params = {};
+            if (logFilterScenario.value) params.scenario_name = logFilterScenario.value;
+            if (logFilterStatus.value) params.status = logFilterStatus.value;
+            if (logSearchOrderKey.value) params.order_key = logSearchOrderKey.value;
+            const res = await axios.get('/api/logs', { params });
+            logs.value = res.data;
+          } catch (e) {
+            console.error('获取日志失败', e);
+          }
+        };
+
+        const resetLogFilters = () => {
+          logFilterScenario.value = '';
+          logFilterStatus.value = '';
+          logSearchOrderKey.value = '';
+          fetchLogs();
         };
 
         const fetchDedup = async () => {
@@ -1443,6 +1476,10 @@
           shopMappings,
           loadingScenarios,
           logs,
+          logFilterScenario,
+          logFilterStatus,
+          logSearchOrderKey,
+          resetLogFilters,
           dedupCount,
           dedupItems,
           selectedDedupRows,

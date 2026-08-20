@@ -438,10 +438,26 @@ def run_all_scenarios():
 # ----------------- 触发日志与防重记录查看 -----------------
 
 @app.get("/api/logs")
-def get_execution_logs(limit: int = 100):
+def get_execution_logs(scenario_name: str = "", status: str = "", order_key: str = "", limit: int = 200):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM execution_logs ORDER BY id DESC LIMIT ?", (limit,))
+    query = "SELECT * FROM execution_logs WHERE 1=1"
+    params = []
+
+    if scenario_name:
+        query += " AND scenario_name = ?"
+        params.append(scenario_name)
+    if status:
+        query += " AND status = ?"
+        params.append(status)
+    if order_key:
+        query += " AND order_key LIKE ?"
+        params.append(f"%{order_key}%")
+
+    query += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+
+    cursor.execute(query, tuple(params))
     rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
     return rows
