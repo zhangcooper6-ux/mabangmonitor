@@ -229,14 +229,23 @@ class OrderMonitorEngine:
             conn = sqlite3.connect('d:/mabangmonitor/monitor_app.db')
             cursor = conn.cursor()
             
-            # 读取设置的水位阈值限制 (默认 < 10)
+            # 读取设置的水位阈值限制与指定目标仓库列表
             threshold = int(scenario.get("stock_threshold", 10))
-            
+            raw_target_wh = scenario.get("target_warehouses") or ""
+            target_warehouses = [w.strip() for w in raw_target_wh.replace("，", ",").split(",") if w.strip()]
+
             unprocessed = []
             for row in rows:
                 stock_key = str(row.get("stock_key") or row.get("stockSku") or "")
                 wh_id = str(row.get("warehouseId") or row.get("warehouse_id") or "")
+                wh_name = str(row.get("warehouseName") or row.get("warehouse_name") or "")
                 sku = str(row.get("stockSku") or row.get("stock_sku") or "")
+
+                # 如果配置了指定目标仓库列表，则非目标仓库跳过处理
+                if target_warehouses:
+                    matched_wh = any(tw in wh_name or tw == wh_id for tw in target_warehouses)
+                    if not matched_wh:
+                        continue
                 
                 # 取得可用库存/物理库存
                 avail_qty = row.get("availableStockQuantity")

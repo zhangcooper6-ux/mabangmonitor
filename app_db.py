@@ -65,6 +65,10 @@ def init_db():
         cursor.execute("ALTER TABLE scenarios ADD COLUMN stock_threshold INTEGER DEFAULT 10")
     except Exception:
         pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN target_warehouses TEXT DEFAULT ''")
+    except Exception:
+        pass
 
     # 2. 全局配置表 (存 MySQL 链接配置与系统设置)
     cursor.execute("""

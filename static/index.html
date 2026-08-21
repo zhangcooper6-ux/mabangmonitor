@@ -365,6 +365,13 @@
           <el-input-number v-model.number="editForm.stock_threshold" :min="0" :max="999999" placeholder="默认 10"></el-input-number>
           <span class="text-xs text-gray-500 ml-2">任意仓库可用库存低于该阈值时自动触发飞书预警并艾特责任人</span>
         </el-form-item>
+
+        <el-form-item v-if="editForm.data_source === 'api'" label="指定监控仓库列表">
+          <el-input v-model="editForm.target_warehouses" placeholder="例: 义乌仓,美国仓,深圳仓 (留空则默认监控该SKU关联的所有仓库)"></el-input>
+          <div class="text-[11px] text-gray-500 mt-0.5">
+            💡 提示：支持输入多个仓库名称，逗号分隔（如 <code>义乌仓,美国仓</code>）。只有配置的指定仓库发生低于水位阈值时才触发预警并艾特该仓库责任人；非目标仓库将自动过滤排除。
+          </div>
+        </el-form-item>
         
         <el-form-item label="推送通知模式" required>
           <el-radio-group v-model="editForm.send_mode">
@@ -953,6 +960,7 @@
           data_source: 'mysql',
           order_key_field: '订单号',
           stock_threshold: 10,
+          target_warehouses: '',
           send_mode: 'batch',
           sql_text: '',
           api_config_json: '',
@@ -1152,6 +1160,7 @@
           if (sc) {
             editForm.value = JSON.parse(JSON.stringify(sc));
             if (editForm.value.stock_threshold === undefined || editForm.value.stock_threshold === null) editForm.value.stock_threshold = 10;
+            if (!editForm.value.target_warehouses) editForm.value.target_warehouses = '';
             if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
             if (!editForm.value.data_source) editForm.value.data_source = 'mysql';
             if (editForm.value.api_config_json) {
@@ -1187,6 +1196,8 @@
               cron_expr: '',
               data_source: 'mysql',
               order_key_field: '订单号',
+              stock_threshold: 10,
+              target_warehouses: '',
               send_mode: 'batch',
               sql_text: "SELECT platformOrderId as '订单号', shopName as '店铺名称' FROM data_analysis.mb_order_header LIMIT 10",
               api_config_json: '',

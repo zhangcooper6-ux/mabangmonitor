@@ -79,11 +79,11 @@ class ActionHandler:
         # 1. 导出 Excel
         file_path, rel_url = ExcelExporter.generate_excel(scenario_name, rows)
 
-        # 2. 统计归纳涉及的店铺与责任人信息
+        # 2. 统计归纳涉及的店铺/仓库与责任人信息
         shops_summary = {}
         at_users = set()
         for r in rows:
-            shop_name = str(r.get("店铺名称") or r.get("shopName") or "未知店铺")
+            shop_name = str(r.get("warehouseName") or r.get("warehouse_name") or r.get("店铺名称") or r.get("shopName") or "未知")
             if shop_name not in shops_summary:
                 m = ActionHandler.get_shop_user_mapping(shop_name)
                 shops_summary[shop_name] = m.get("user_name", "未绑定")
@@ -226,8 +226,8 @@ class ActionHandler:
         title = action_cfg.get("title", "订单监控提醒")
         template_str = action_cfg.get("template", "")
 
-        # 动态绑定店铺与责任人信息
-        shop_name = row_data.get("店铺名称") or row_data.get("shopName") or ""
+        # 动态绑定店铺/仓库与责任人信息
+        shop_name = row_data.get("warehouseName") or row_data.get("warehouse_name") or row_data.get("店铺名称") or row_data.get("shopName") or ""
         mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
 
         user_id = mapping.get("feishu_user_id", "")
