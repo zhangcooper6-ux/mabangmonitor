@@ -41,6 +41,7 @@ class ScenarioModel(BaseModel):
     order_key_field: str = "订单号"
     stock_threshold: Optional[int] = 10
     target_warehouses: Optional[str] = ""
+    dedup_mode: Optional[str] = "water_level"
     actions: List[Dict[str, Any]]
     data_source: str = "mysql"
     api_config_json: Optional[str] = ""
@@ -205,9 +206,9 @@ def create_scenario(sc: ScenarioModel):
     cursor = conn.cursor()
     try:
         cursor.execute("""
-        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
         conn.commit()
         sc_id = cursor.lastrowid
         conn.close()
@@ -222,9 +223,9 @@ def update_scenario(sc_id: int, sc: ScenarioModel):
     cursor = conn.cursor()
     cursor.execute("""
     UPDATE scenarios 
-    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
+    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": "场景更新成功"}
@@ -636,6 +637,46 @@ def remove_dedup_item(payload: Dict[str, str]):
         return {"status": "ok", "message": f"成功删除防重记录: [{scenario_name}] - {order_key}"}
     else:
         return {"status": "error", "message": "目标防重记录不存在或已被删除"}
+
+# ----------------- 水位追踪表状态查询与管理 API -----------------
+
+@app.get("/api/stock-water-level/states")
+def get_stock_water_level_states(scenario_name: str = None, search_key: str = None, is_alerted: Optional[int] = None):
+    conn = get_db()
+    cursor = conn.cursor()
+    query = "SELECT * FROM stock_water_level_state WHERE 1=1"
+    params = []
+    
+    if scenario_name:
+        query += " AND scenario_name = ?"
+        params.append(scenario_name)
+    if is_alerted is not None:
+        query += " AND is_alerted = ?"
+        params.append(is_alerted)
+    if search_key:
+        query += " AND (stock_key LIKE ? OR stock_sku LIKE ? OR warehouse_id LIKE ?)"
+        term = f"%{search_key.strip()}%"
+        params.extend([term, term, term])
+        
+    query += " ORDER BY updated_at DESC LIMIT 500"
+    cursor.execute(query, tuple(params))
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return {"total": len(rows), "items": rows}
+
+@app.post("/api/stock-water-level/reset")
+def reset_stock_water_level_state(payload: Dict[str, Any]):
+    scenario_name = payload.get("scenario_name", "").strip()
+    stock_key = payload.get("stock_key", "").strip()
+    conn = get_db()
+    cursor = conn.cursor()
+    if scenario_name and stock_key:
+        cursor.execute("UPDATE stock_water_level_state SET is_alerted = 0, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?", (scenario_name, stock_key))
+    elif scenario_name:
+        cursor.execute("UPDATE stock_water_level_state SET is_alerted = 0, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ?", (scenario_name,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "解锁复位成功"}
 
 @app.post("/api/dedup/remove-scenario")
 def remove_dedup_scenario(payload: Dict[str, str]):

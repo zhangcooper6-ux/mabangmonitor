@@ -279,6 +279,61 @@
             </el-table>
           </el-tab-pane>
 
+          <!-- Tab 5: 库存水位锁状态追踪表 -->
+          <el-tab-pane label="📊 水位锁状态追踪" name="waterLevel">
+            <div class="py-4 flex flex-wrap justify-between items-center gap-2">
+              <div class="flex items-center space-x-2">
+                <el-select v-model="waterLevelFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48" @change="fetchWaterLevelStates">
+                  <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+                </el-select>
+                <el-select v-model="waterLevelFilterAlerted" placeholder="锁定状态" size="small" clearable class="w-36" @change="fetchWaterLevelStates">
+                  <el-option label="🔴 告警锁定中" :value="1"></el-option>
+                  <el-option label="🟢 正常/已解锁" :value="0"></el-option>
+                </el-select>
+                <el-input v-model="waterLevelSearchKey" placeholder="搜索 SKU / 仓库ID / stock_key..." size="small" clearable class="w-64" @keyup.enter="fetchWaterLevelStates"></el-input>
+                <el-button type="primary" size="small" plain icon="Search" @click="fetchWaterLevelStates">查询排查</el-button>
+                <span class="text-xs text-gray-500 font-medium pl-2">查询到 {{ waterLevelItems.length }} 条记录</span>
+              </div>
+              <div class="space-x-2 flex items-center">
+                <el-button type="warning" size="small" icon="Refresh" plain @click="resetWaterLevelStates">一键全量重置解锁</el-button>
+                <el-button type="info" size="small" plain @click="fetchWaterLevelStates">刷新列表</el-button>
+              </div>
+            </div>
+
+            <el-table :data="waterLevelItems" border stripe class="w-full" max-height="500">
+              <el-table-column prop="scenario_name" label="监控场景" width="180" sortable></el-table-column>
+              <el-table-column prop="stock_key" label="唯一标识 (stock_key)" min-width="180" sortable>
+                <template #default="scope">
+                  <code class="bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-mono text-xs">{{ scope.row.stock_key }}</code>
+                </template>
+              </el-table-column>
+              <el-table-column prop="stock_sku" label="SKU 编码" width="130" sortable align="center"></el-table-column>
+              <el-table-column prop="warehouse_id" label="仓库 ID" width="120" sortable align="center"></el-table-column>
+              <el-table-column prop="last_stock" label="最新记录库存数" width="140" align="center" sortable>
+                <template #default="scope">
+                  <span class="font-bold font-mono" :class="scope.row.is_alerted === 1 ? 'text-red-600' : 'text-green-600'">{{ scope.row.last_stock }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="is_alerted" label="在库锁定状态" width="140" align="center" sortable>
+                <template #default="scope">
+                  <el-tag v-if="scope.row.is_alerted === 1" type="danger" size="small">🔴 低于水位 (已锁死防轰炸)</el-tag>
+                  <el-tag v-else type="success" size="small">🟢 正常 / 已补货解锁</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="updated_at" label="最后状态更新时间" width="170" align="center" sortable>
+                <template #default="scope">
+                  <span class="text-xs font-mono text-gray-600">{{ scope.row.updated_at }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="运维操作" width="120" align="center">
+                <template #default="scope">
+                  <el-button v-if="scope.row.is_alerted === 1" size="small" type="warning" link @click="unlockSingleWaterLevel(scope.row)">手动重置解锁</el-button>
+                  <span v-else class="text-xs text-gray-400">无需操作</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
         </el-tabs>
       </div>
 
@@ -359,6 +414,13 @@
           <div class="text-[11px] text-gray-500 mt-0.5">
             💡 提示：如果是马帮库存水位预警场景，可填 <code>stock_key</code> 自动以 [仓库ID-SKU] 进行按仓库独立去重与动态解锁。
           </div>
+        </el-form-item>
+
+        <el-form-item v-if="editForm.data_source === 'api'" label="防重/解锁机制">
+          <el-radio-group v-model="editForm.dedup_mode">
+            <el-radio label="water_level">🔄 动态水位解锁机制 (跌破阈值告警锁死，回升补货自动解锁复位，推荐库存场景)</el-radio>
+            <el-radio label="standard">🛑 常规静态防重机制 (按单号/复合Key永久防重，触发一次后不再重复告警)</el-radio>
+          </el-radio-group>
         </el-form-item>
 
         <el-form-item v-if="editForm.data_source === 'api'" label="库存预警水位阈值">
@@ -807,6 +869,55 @@
         const dedupSearchKey = ref('');
         const selectedDedupRows = ref([]);
 
+        const waterLevelItems = ref([]);
+        const waterLevelFilterScenario = ref('');
+        const waterLevelFilterAlerted = ref(null);
+        const waterLevelSearchKey = ref('');
+
+        const fetchWaterLevelStates = async () => {
+          try {
+            const params = {};
+            if (waterLevelFilterScenario.value) params.scenario_name = waterLevelFilterScenario.value;
+            if (waterLevelFilterAlerted.value !== null && waterLevelFilterAlerted.value !== undefined) params.is_alerted = waterLevelFilterAlerted.value;
+            if (waterLevelSearchKey.value) params.search_key = waterLevelSearchKey.value;
+            const res = await axios.get('/api/stock-water-level/states', { params });
+            waterLevelItems.value = res.data.items || [];
+          } catch(e) {
+            console.error('获取水位锁状态记录失败:', e);
+          }
+        };
+
+        const resetWaterLevelStates = async () => {
+          ElementPlus.ElMessageBox.confirm(
+            '确定要全量复位解锁当前场景/全表的水位锁定状态吗？解锁后低水位数据将在下一次轮询时重新触发预警。',
+            '警告',
+            { confirmButtonText: '确定解锁', cancelButtonText: '取消', type: 'warning' }
+          ).then(async () => {
+            try {
+              const res = await axios.post('/api/stock-water-level/reset', {
+                scenario_name: waterLevelFilterScenario.value || ''
+              });
+              ElementPlus.ElMessage.success(res.data.message || '重置解锁成功');
+              fetchWaterLevelStates();
+            } catch(e) {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '重置解锁失败');
+            }
+          }).catch(() => {});
+        };
+
+        const unlockSingleWaterLevel = async (row) => {
+          try {
+            const res = await axios.post('/api/stock-water-level/reset', {
+              scenario_name: row.scenario_name,
+              stock_key: row.stock_key
+            });
+            ElementPlus.ElMessage.success(`SKU [${row.stock_key}] 已成功解锁复位`);
+            fetchWaterLevelStates();
+          } catch(e) {
+            ElementPlus.ElMessage.error('解锁失败: ' + e.message);
+          }
+        };
+
         const handleDedupSelectionChange = (val) => {
           selectedDedupRows.value = val || [];
         };
@@ -1161,6 +1272,7 @@
             editForm.value = JSON.parse(JSON.stringify(sc));
             if (editForm.value.stock_threshold === undefined || editForm.value.stock_threshold === null) editForm.value.stock_threshold = 10;
             if (!editForm.value.target_warehouses) editForm.value.target_warehouses = '';
+            if (!editForm.value.dedup_mode) editForm.value.dedup_mode = 'water_level';
             if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
             if (!editForm.value.data_source) editForm.value.data_source = 'mysql';
             if (editForm.value.api_config_json) {
@@ -1198,6 +1310,7 @@
               order_key_field: '订单号',
               stock_threshold: 10,
               target_warehouses: '',
+              dedup_mode: 'water_level',
               send_mode: 'batch',
               sql_text: "SELECT platformOrderId as '订单号', shopName as '店铺名称' FROM data_analysis.mb_order_header LIMIT 10",
               api_config_json: '',
@@ -1383,6 +1496,7 @@
             ElementPlus.ElMessage.info(`场景 [${sc.name}] 扫出 ${res.data.total} 条，新触发 ${res.data.processed} 条`);
             fetchLogs();
             fetchDedup();
+            fetchWaterLevelStates();
           } catch(e) {
             ElementPlus.ElMessage.error(e.response?.data?.detail || `场景 [${sc.name}] 试运行失败`);
           } finally {
@@ -1492,6 +1606,7 @@
           fetchMySQLConfig();
           fetchLogs();
           fetchDedup();
+          fetchWaterLevelStates();
         });
 
         return {
@@ -1504,6 +1619,13 @@
           logFilterStatus,
           logSearchOrderKey,
           resetLogFilters,
+          waterLevelItems,
+          waterLevelFilterScenario,
+          waterLevelFilterAlerted,
+          waterLevelSearchKey,
+          fetchWaterLevelStates,
+          resetWaterLevelStates,
+          unlockSingleWaterLevel,
           dedupCount,
           dedupItems,
           selectedDedupRows,

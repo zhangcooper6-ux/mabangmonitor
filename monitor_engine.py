@@ -222,9 +222,10 @@ class OrderMonitorEngine:
 
         logger.info(f"场景 [{name}] 查出 {len(rows)} 条符合条件的数据")
 
-        # 针对库存预警场景的动态水位解锁与防重判定 (方案三)
-        is_stock_scenario = any("stockSku" in r or "stock_key" in r for r in rows)
-        if is_stock_scenario:
+        # 防重机制判定：可根据场景配置 dedup_mode ("water_level" 或 "standard")，若为库存预警场景默认走动态水位解锁判定
+        dedup_mode = scenario.get("dedup_mode", "water_level")
+        is_stock_scenario = (dedup_mode == "water_level") or any("stockSku" in r or "stock_key" in r for r in rows)
+        if is_stock_scenario and dedup_mode != "standard":
             import sqlite3
             conn = sqlite3.connect('d:/mabangmonitor/monitor_app.db')
             cursor = conn.cursor()

@@ -69,6 +69,25 @@ def init_db():
         cursor.execute("ALTER TABLE scenarios ADD COLUMN target_warehouses TEXT DEFAULT ''")
     except Exception:
         pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN dedup_mode TEXT DEFAULT 'water_level'")
+    except Exception:
+        pass
+
+    # 5. 水位状态追踪表 (用于库存预警动态锁定/解锁)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS stock_water_level_state (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scenario_name TEXT NOT NULL,
+        stock_key TEXT NOT NULL,
+        warehouse_id TEXT,
+        stock_sku TEXT,
+        is_alerted INTEGER DEFAULT 0,
+        last_stock INTEGER DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(scenario_name, stock_key)
+    )
+    """)
 
     # 2. 全局配置表 (存 MySQL 链接配置与系统设置)
     cursor.execute("""
