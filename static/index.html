@@ -295,12 +295,17 @@
                 <span class="text-xs text-gray-500 font-medium pl-2">查询到 {{ waterLevelItems.length }} 条记录</span>
               </div>
               <div class="space-x-2 flex items-center">
+                <el-button v-if="selectedWaterLevelRows.length" type="danger" size="small" icon="Delete" @click="batchDeleteWaterLevel">
+                  批量删除选中 (已选 {{ selectedWaterLevelRows.length }} 条)
+                </el-button>
+                <el-button type="primary" size="small" icon="Plus" @click="openWaterLevelEditModal(null)">新增水位记录</el-button>
                 <el-button type="warning" size="small" icon="Refresh" plain @click="resetWaterLevelStates">一键全量重置解锁</el-button>
                 <el-button type="info" size="small" plain @click="fetchWaterLevelStates">刷新列表</el-button>
               </div>
             </div>
 
-            <el-table :data="waterLevelItems" border stripe class="w-full" max-height="500">
+            <el-table :data="waterLevelItems" border stripe class="w-full" max-height="500" @selection-change="handleWaterLevelSelectionChange">
+              <el-table-column type="selection" width="50" align="center"></el-table-column>
               <el-table-column prop="scenario_name" label="监控场景" width="180" sortable></el-table-column>
               <el-table-column prop="stock_key" label="唯一标识 (stock_key)" min-width="180" sortable>
                 <template #default="scope">
@@ -330,10 +335,11 @@
                   <span class="text-xs font-mono text-gray-600">{{ scope.row.updated_at }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="运维操作" width="120" align="center">
+              <el-table-column label="运维操作" width="160" align="center">
                 <template #default="scope">
-                  <el-button v-if="scope.row.is_alerted === 1" size="small" type="warning" link @click="unlockSingleWaterLevel(scope.row)">手动重置解锁</el-button>
-                  <span v-else class="text-xs text-gray-400">无需操作</span>
+                  <el-button size="small" type="primary" link @click="openWaterLevelEditModal(scope.row)">编辑调整</el-button>
+                  <el-button v-if="scope.row.is_alerted === 1" size="small" type="warning" link @click="unlockSingleWaterLevel(scope.row)">解锁</el-button>
+                  <el-button size="small" type="danger" link @click="deleteSingleWaterLevel(scope.row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -396,6 +402,42 @@
       <template #footer>
         <el-button @click="shopModalVisible = false">取消</el-button>
         <el-button type="primary" @click="saveShopMapping">保存映射关系</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增/编辑水位状态 Modal -->
+    <el-dialog v-model="waterLevelModalVisible" :title="waterLevelForm.id ? '✏️ 编辑调整水位追踪记录' : '➕ 新增水位追踪记录'" width="550px">
+      <el-form :model="waterLevelForm" label-width="120px">
+        <el-form-item label="归属监控场景" required>
+          <el-select v-model="waterLevelForm.scenario_name" placeholder="选择归属场景" class="w-full">
+            <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="SKU 编码 *" required>
+          <el-input v-model="waterLevelForm.stock_sku" placeholder="例: 3000446"></el-input>
+        </el-form-item>
+        <el-form-item label="仓库名称">
+          <el-input v-model="waterLevelForm.warehouse_name" placeholder="例: 义乌仓 或 越南-元仓-玫瑰星"></el-input>
+        </el-form-item>
+        <el-form-item label="仓库 ID">
+          <el-input v-model="waterLevelForm.warehouse_id" placeholder="例: 1098383"></el-input>
+        </el-form-item>
+        <el-form-item label="唯一 Key (stock_key)">
+          <el-input v-model="waterLevelForm.stock_key" placeholder="留空则自动根据 [仓库ID-SKU] 拼接"></el-input>
+        </el-form-item>
+        <el-form-item label="最新记录库存数">
+          <el-input-number v-model.number="waterLevelForm.last_stock" :min="0" :max="9999999" class="w-full"></el-input-number>
+        </el-form-item>
+        <el-form-item label="在库锁定状态">
+          <el-radio-group v-model="waterLevelForm.is_alerted">
+            <el-radio :label="1">🔴 告警锁定中 (低于水位)</el-radio>
+            <el-radio :label="0">🟢 正常 / 已解锁 (高于水位)</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="waterLevelModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveWaterLevelForm">保存提交</el-button>
       </template>
     </el-dialog>
 
@@ -892,6 +934,90 @@
           }
         };
 
+        const selectedWaterLevelRows = ref([]);
+        const waterLevelModalVisible = ref(false);
+        const waterLevelForm = ref({
+          id: null,
+          scenario_name: '',
+          stock_sku: '',
+          warehouse_id: '',
+          warehouse_name: '',
+          stock_key: '',
+          last_stock: 0,
+          is_alerted: 1
+        });
+
+        const handleWaterLevelSelectionChange = (val) => {
+          selectedWaterLevelRows.value = val || [];
+        };
+
+        const openWaterLevelEditModal = (row) => {
+          if (row) {
+            waterLevelForm.value = JSON.parse(JSON.stringify(row));
+          } else {
+            waterLevelForm.value = {
+              id: null,
+              scenario_name: waterLevelFilterScenario.value || (scenarios.value.length ? scenarios.value[0].name : ''),
+              stock_sku: '',
+              warehouse_id: '',
+              warehouse_name: '',
+              stock_key: '',
+              last_stock: 0,
+              is_alerted: 1
+            };
+          }
+          waterLevelModalVisible.value = true;
+        };
+
+        const saveWaterLevelForm = async () => {
+          if (!waterLevelForm.value.scenario_name || !waterLevelForm.value.stock_sku) {
+            ElementPlus.ElMessage.warning('场景名称与 SKU 编码不能为空');
+            return;
+          }
+          try {
+            const res = await axios.post('/api/stock-water-level/upsert', waterLevelForm.value);
+            ElementPlus.ElMessage.success(res.data.message || '水位记录保存成功');
+            waterLevelModalVisible.value = false;
+            fetchWaterLevelStates();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存水位记录失败');
+          }
+        };
+
+        const deleteSingleWaterLevel = async (row) => {
+          ElementPlus.ElMessageBox.confirm(
+            `确定要删除仓库 [${row.warehouse_name || row.warehouse_id}] SKU [${row.stock_sku}] 的水位追踪记录吗？`,
+            '提示',
+            { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+          ).then(async () => {
+            try {
+              const res = await axios.post('/api/stock-water-level/delete', { id: row.id, scenario_name: row.scenario_name, stock_key: row.stock_key });
+              ElementPlus.ElMessage.success(res.data.message || '删除成功');
+              fetchWaterLevelStates();
+            } catch(e) {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '删除失败');
+            }
+          }).catch(() => {});
+        };
+
+        const batchDeleteWaterLevel = async () => {
+          if (!selectedWaterLevelRows.value.length) return;
+          ElementPlus.ElMessageBox.confirm(
+            `确定要批量删除选中的 ${selectedWaterLevelRows.value.length} 条水位记录吗？`,
+            '警告',
+            { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+          ).then(async () => {
+            try {
+              const ids = selectedWaterLevelRows.value.map(r => r.id).filter(Boolean);
+              const res = await axios.post('/api/stock-water-level/batch-delete', { ids });
+              ElementPlus.ElMessage.success(res.data.message || '批量删除成功');
+              selectedWaterLevelRows.value = [];
+              fetchWaterLevelStates();
+            } catch(e) {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '批量删除失败');
+            }
+          }).catch(() => {});
+        };
         const resetWaterLevelStates = async () => {
           ElementPlus.ElMessageBox.confirm(
             '确定要全量复位解锁当前场景/全表的水位锁定状态吗？解锁后低水位数据将在下一次轮询时重新触发预警。',
@@ -1631,6 +1757,14 @@
           fetchWaterLevelStates,
           resetWaterLevelStates,
           unlockSingleWaterLevel,
+          selectedWaterLevelRows,
+          waterLevelModalVisible,
+          waterLevelForm,
+          handleWaterLevelSelectionChange,
+          openWaterLevelEditModal,
+          saveWaterLevelForm,
+          deleteSingleWaterLevel,
+          batchDeleteWaterLevel,
           dedupCount,
           dedupItems,
           selectedDedupRows,

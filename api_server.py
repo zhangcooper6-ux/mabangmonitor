@@ -678,6 +678,74 @@ def reset_stock_water_level_state(payload: Dict[str, Any]):
     conn.close()
     return {"status": "ok", "message": "解锁复位成功"}
 
+@app.post("/api/stock-water-level/upsert")
+def upsert_stock_water_level_state(payload: Dict[str, Any]):
+    scenario_name = payload.get("scenario_name", "").strip()
+    stock_sku = payload.get("stock_sku", "").strip()
+    warehouse_id = payload.get("warehouse_id", "").strip()
+    warehouse_name = payload.get("warehouse_name", "").strip()
+    stock_key = payload.get("stock_key", "").strip()
+    last_stock = int(payload.get("last_stock", 0))
+    is_alerted = int(payload.get("is_alerted", 1))
+
+    if not scenario_name or not stock_sku:
+        raise HTTPException(status_code=400, detail="场景名称与 SKU 不能为空")
+
+    if not stock_key:
+        stock_key = f"{warehouse_id}-{stock_sku}" if warehouse_id else stock_sku
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(scenario_name, stock_key) DO UPDATE SET
+        warehouse_id = excluded.warehouse_id,
+        warehouse_name = excluded.warehouse_name,
+        stock_sku = excluded.stock_sku,
+        is_alerted = excluded.is_alerted,
+        last_stock = excluded.last_stock,
+        updated_at = CURRENT_TIMESTAMP
+    """, (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"成功保存水位追踪记录 [{stock_key}]"}
+
+@app.post("/api/stock-water-level/delete")
+def delete_stock_water_level_state(payload: Dict[str, Any]):
+    item_id = payload.get("id")
+    scenario_name = payload.get("scenario_name", "").strip()
+    stock_key = payload.get("stock_key", "").strip()
+
+    conn = get_db()
+    cursor = conn.cursor()
+    if item_id:
+        cursor.execute("DELETE FROM stock_water_level_state WHERE id = ?", (item_id,))
+    elif scenario_name and stock_key:
+        cursor.execute("DELETE FROM stock_water_level_state WHERE scenario_name = ? AND stock_key = ?", (scenario_name, stock_key))
+    else:
+        conn.close()
+        raise HTTPException(status_code=400, detail="缺失有效删除主键")
+
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "已成功删除该水位记录"}
+
+@app.post("/api/stock-water-level/batch-delete")
+def batch_delete_stock_water_level_state(payload: Dict[str, Any]):
+    ids = payload.get("ids", [])
+    if not ids or not isinstance(ids, list):
+        raise HTTPException(status_code=400, detail="缺失有效 ids 参数")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    placeholders = ",".join(["?"] * len(ids))
+    cursor.execute(f"DELETE FROM stock_water_level_state WHERE id IN ({placeholders})", tuple(ids))
+    count = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"已成功批量删除 {count} 条水位记录"}
+
 @app.post("/api/dedup/remove-scenario")
 def remove_dedup_scenario(payload: Dict[str, str]):
     scenario_name = payload.get("scenario_name", "").strip()
