@@ -1,4 +1,5 @@
 import json
+import time
 import threading
 import logging
 from typing import List, Dict, Any, Optional
@@ -430,7 +431,10 @@ def run_single_scenario(sc_id: int):
     if not sc:
         raise HTTPException(status_code=404, detail="目标场景不存在")
     
-    res = engine.run_scenario(dict(sc))
+    sc_dict = dict(sc)
+    res = engine.run_scenario(sc_dict)
+    # 手动触发时更新上次运行时间，避免影响下一次 Cron 计算
+    engine.scenario_last_run[sc_dict.get("id")] = time.time()
     return res
 
 @app.post("/api/scenarios/run-all")
