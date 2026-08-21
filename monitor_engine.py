@@ -324,7 +324,20 @@ class OrderMonitorEngine:
 
                 # 如果配置了指定目标仓库列表，则非目标仓库跳过处理
                 if target_warehouses:
-                    matched_wh = any(tw in wh_name or tw == wh_id for tw in target_warehouses)
+                    check_wh_names = [wh_name, wh_id]
+                    sub_whs = row.get("subLogicalWarehouses")
+                    if sub_whs:
+                        check_wh_names.extend([s.strip() for s in str(sub_whs).split(",") if s.strip()])
+
+                    matched_wh = False
+                    for tw in target_warehouses:
+                        for c_name in check_wh_names:
+                            if tw and c_name and (tw in c_name or c_name in tw or tw == c_name):
+                                matched_wh = True
+                                break
+                        if matched_wh:
+                            break
+
                     if not matched_wh:
                         continue
                 
