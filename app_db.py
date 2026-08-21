@@ -140,9 +140,16 @@ def init_db():
         logical_warehouses TEXT NOT NULL,
         scenario_name TEXT DEFAULT '',
         remark TEXT DEFAULT '',
+        status INTEGER DEFAULT 1, -- 1: 启用, 0: 禁用
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     """)
+
+    # 兼容性迁移：检查并为 physical_warehouse_mappings 添加 status 字段
+    cursor.execute("PRAGMA table_info(physical_warehouse_mappings)")
+    cols = [col[1] for col in cursor.fetchall()]
+    if "status" not in cols:
+        cursor.execute("ALTER TABLE physical_warehouse_mappings ADD COLUMN status INTEGER DEFAULT 1")
 
     # 初始默认 MySQL 配置
     default_mysql = {

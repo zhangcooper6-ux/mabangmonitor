@@ -364,10 +364,15 @@
           <el-tab-pane label="🏭 物理仓/逻辑仓映射" name="physical_wh">
             <div class="flex flex-wrap justify-between items-center mb-4 gap-3 bg-white p-3 rounded shadow-sm">
               <div class="flex items-center gap-3">
-                <el-input v-model="physicalWhKeyword" placeholder="搜索物理仓 / 逻辑仓名称..." clearable style="width: 260px" @clear="fetchPhysicalWhMappings" @keyup.enter="fetchPhysicalWhMappings">
+                <el-input v-model="physicalWhKeyword" placeholder="搜索物理仓 / 逻辑仓名称..." clearable style="width: 240px" @clear="fetchPhysicalWhMappings" @keyup.enter="fetchPhysicalWhMappings">
                   <template #prefix><el-icon><Search /></el-icon></template>
                 </el-input>
-                <el-select v-model="physicalWhFilterScenario" placeholder="筛选所属场景" clearable style="width: 220px" @change="fetchPhysicalWhMappings">
+                <el-select v-model="physicalWhFilterStatus" placeholder="状态筛选" clearable style="width: 130px" @change="fetchPhysicalWhMappings">
+                  <el-option label="全部状态" :value="null"></el-option>
+                  <el-option label="🟢 已启用" :value="1"></el-option>
+                  <el-option label="⚪ 已禁用" :value="0"></el-option>
+                </el-select>
+                <el-select v-model="physicalWhFilterScenario" placeholder="筛选所属场景" clearable style="width: 200px" @change="fetchPhysicalWhMappings">
                   <el-option label="所有/通用场景" value=""></el-option>
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
@@ -390,22 +395,36 @@
                   <span class="font-bold text-gray-800">🏭 {{ scope.row.physical_name }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="logical_warehouses" label="关联逻辑仓 / 虚拟仓列表" min-width="260">
+              <el-table-column prop="logical_warehouses" label="关联逻辑仓 / 虚拟仓列表" min-width="240">
                 <template #default="scope">
                   <div class="flex flex-wrap gap-1">
                     <el-tag v-for="(wh, idx) in scope.row.logical_warehouses.split(',')" :key="idx" size="small" type="info">
-                      {{ wh.strip ? wh.strip() : wh }}
+                      {{ wh.trim ? wh.trim() : wh }}
                     </el-tag>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="scenario_name" label="适用监控场景" width="200">
+              <el-table-column prop="scenario_name" label="适用监控场景" width="180">
                 <template #default="scope">
                   <el-tag v-if="!scope.row.scenario_name" type="success" size="small">🌐 通用 (所有场景生效)</el-tag>
                   <el-tag v-else type="primary" size="small">{{ scope.row.scenario_name }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="remark" label="备注" min-width="150">
+              <el-table-column prop="status" label="启用状态" width="140" align="center" sortable>
+                <template #default="scope">
+                  <el-switch
+                    v-model="scope.row.status"
+                    :active-value="1"
+                    :inactive-value="0"
+                    active-text="启用"
+                    inactive-text="禁用"
+                    inline-prompt
+                    style="--el-switch-on-color: #67c23a; --el-switch-off-color: #909399"
+                    @change="togglePhysicalWhStatus(scope.row)">
+                  </el-switch>
+                </template>
+              </el-table-column>
+              <el-table-column prop="remark" label="备注" min-width="130">
                 <template #default="scope">
                   <span class="text-xs text-gray-500">{{ scope.row.remark || '-' }}</span>
                 </template>
@@ -548,6 +567,12 @@
         </el-form-item>
         <el-form-item label="备注说明">
           <el-input v-model="physicalWhForm.remark" placeholder="可选输入备注信息"></el-input>
+        </el-form-item>
+        <el-form-item label="规则状态">
+          <el-radio-group v-model="physicalWhForm.status">
+            <el-radio :label="1">🟢 启用 (规则自动合并计算)</el-radio>
+            <el-radio :label="0">⚪ 禁用 (暂不合并此物理仓)</el-radio>
+          </el-radio-group>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -1066,6 +1091,7 @@
         // 物理仓与逻辑仓映射状态
         const physicalWhItems = ref([]);
         const physicalWhKeyword = ref('');
+        const physicalWhFilterStatus = ref(null);
         const physicalWhFilterScenario = ref('');
         const selectedPhysicalWhRows = ref([]);
         const physicalWhModalVisible = ref(false);
@@ -1074,20 +1100,33 @@
           physical_name: '',
           logical_warehouses: '',
           scenario_name: '',
-          remark: ''
+          remark: '',
+          status: 1
         });
 
         const fetchPhysicalWhMappings = async () => {
           try {
-            const res = await axios.get('/api/physical-warehouses/list', {
-              params: {
-                scenario_name: physicalWhFilterScenario.value,
-                keyword: physicalWhKeyword.value
-              }
-            });
+            const params = {
+              scenario_name: physicalWhFilterScenario.value,
+              keyword: physicalWhKeyword.value
+            };
+            if (physicalWhFilterStatus.value !== null && physicalWhFilterStatus.value !== '') {
+              params.status = physicalWhFilterStatus.value;
+            }
+            const res = await axios.get('/api/physical-warehouses/list', { params });
             physicalWhItems.value = res.data.data || [];
           } catch(e) {
             console.error('获取物理仓映射失败:', e);
+          }
+        };
+
+        const togglePhysicalWhStatus = async (row) => {
+          try {
+            const res = await axios.post('/api/physical-warehouses/toggle-status', { id: row.id, status: row.status });
+            ElementPlus.ElMessage.success(res.data.message || '状态变更成功');
+          } catch(e) {
+            row.status = row.status === 1 ? 0 : 1;
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '状态变更失败');
           }
         };
 
@@ -1098,13 +1137,17 @@
         const openPhysicalWhModal = (row) => {
           if (row) {
             physicalWhForm.value = JSON.parse(JSON.stringify(row));
+            if (physicalWhForm.value.status === undefined || physicalWhForm.value.status === null) {
+              physicalWhForm.value.status = 1;
+            }
           } else {
             physicalWhForm.value = {
               id: null,
               physical_name: '',
               logical_warehouses: '',
               scenario_name: physicalWhFilterScenario.value || '',
-              remark: ''
+              remark: '',
+              status: 1
             };
           }
           physicalWhModalVisible.value = true;
@@ -1238,8 +1281,9 @@
             { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
           ).then(async () => {
             try {
-              const ids = selectedWaterLevelRows.value.map(r => r.id).filter(Boolean);
-              const res = await axios.post('/api/stock-water-level/batch-delete', { ids });
+              const ids = selectedWaterLevelRows.value.map(r => r.id).filter(id => id !== undefined && id !== null);
+              const keys = selectedWaterLevelRows.value.map(r => ({ scenario_name: r.scenario_name, stock_key: r.stock_key }));
+              const res = await axios.post('/api/stock-water-level/batch-delete', { ids, keys });
               ElementPlus.ElMessage.success(res.data.message || '批量删除成功');
               selectedWaterLevelRows.value = [];
               fetchWaterLevelStates();
@@ -2007,11 +2051,13 @@
           batchDeleteWaterLevel,
           physicalWhItems,
           physicalWhKeyword,
+          physicalWhFilterStatus,
           physicalWhFilterScenario,
           selectedPhysicalWhRows,
           physicalWhModalVisible,
           physicalWhForm,
           fetchPhysicalWhMappings,
+          togglePhysicalWhStatus,
           handlePhysicalWhSelectionChange,
           openPhysicalWhModal,
           copyPhysicalWhMapping,

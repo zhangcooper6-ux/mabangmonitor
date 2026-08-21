@@ -239,9 +239,9 @@ class OrderMonitorEngine:
             raw_target_wh = scenario.get("target_warehouses") or ""
             target_warehouses = [w.strip() for w in raw_target_wh.replace("，", ",").split(",") if w.strip()]
 
-            # 1. 检查物理仓与逻辑仓映射配置 (如果有配置，按物理仓对应的逻辑仓合并同 SKU 库存)
+            # 1. 检查物理仓与逻辑仓映射配置 (如果有配置且处于启用状态，按物理仓对应的逻辑仓合并同 SKU 库存)
             cursor.execute(
-                "SELECT physical_name, logical_warehouses FROM physical_warehouse_mappings WHERE scenario_name = '' OR scenario_name = ?",
+                "SELECT physical_name, logical_warehouses FROM physical_warehouse_mappings WHERE (status = 1 OR status IS NULL) AND (scenario_name = '' OR scenario_name = ?)",
                 (name,)
             )
             pw_rows = cursor.fetchall()
@@ -281,33 +281,58 @@ class OrderMonitorEngine:
                         }
                     grouped_rows[group_key]["items"].append(row)
 
+                num_fields = [
+                    "stockQuantity",
+                    "availableStockQuantity",
+                    "waitingQuantity",
+                    "roadQuantity",
+                    "hwc_in_transit_quantity",
+                    "allotShippingQuantity",
+                    "shippingQuantity",
+                    "processWaitingQuantity",
+                    "logisticsWaitingQuantity",
+                    "allocationWaitingQuantity",
+                    "manualOutboundQuantity",
+                    "manualInboundQuantity",
+                    "processingQuantity",
+                    "fbaWaitingQuantity",
+                    "transfer_warehouse_quantity"
+                ]
+
                 rolled_rows = []
                 for (final_wh_name, sku), g_data in grouped_rows.items():
                     r = dict(g_data["base_row"])
                     items = g_data["items"]
                     
-                    sum_avail = 0
-                    sum_stock = 0
+                    sums = {field: 0 for field in num_fields}
                     logical_names = []
-                    for item in items:
-                        av = item.get("availableStockQuantity")
-                        if av is None:
-                            av = item.get("stockQuantity", 0)
-                        sum_avail += int(av or 0)
 
-                        sq = item.get("stockQuantity")
-                        sum_stock += int(sq or 0)
+                    for item in items:
+                        for field in num_fields:
+                            val = item.get(field)
+                            if val is not None:
+                                try:
+                                    sums[field] += int(float(str(val).strip()))
+                                except Exception:
+                                    pass
 
                         l_name = item.get("warehouseName") or item.get("warehouse_name") or ""
                         if l_name and l_name not in logical_names:
                             logical_names.append(l_name)
 
+                    # 容错处理：如果 availableStockQuantity 为空，尝试用 stockQuantity
+                    if "availableStockQuantity" in r or "stockQuantity" in r:
+                        if sums["availableStockQuantity"] == 0 and sums["stockQuantity"] > 0 and items and items[0].get("availableStockQuantity") is None:
+                            sums["availableStockQuantity"] = sums["stockQuantity"]
+
+                    for field in num_fields:
+                        if field in r or sums[field] > 0 or field in ("availableStockQuantity", "stockQuantity", "waitingQuantity"):
+                            r[field] = sums[field]
+
                     r["warehouseName"] = final_wh_name
                     r["warehouse_name"] = final_wh_name
                     r["warehouseId"] = final_wh_name
                     r["warehouse_id"] = final_wh_name
-                    r["availableStockQuantity"] = sum_avail
-                    r["stockQuantity"] = sum_stock
                     r["stock_key"] = f"{final_wh_name}-{sku}"
                     if len(logical_names) > 1:
                         r["subLogicalWarehouses"] = ", ".join(logical_names)
