@@ -351,8 +351,16 @@
             ⏱️ 支持 5 位标准 Cron 表达式（分 时 日 月 周）。例如：<code>0 9 * * 1-5</code> (工作日早9点)
           </div>
         </el-form-item>
-        <el-form-item label="订单主键字段" required>
-          <el-input v-model="editForm.order_key_field" placeholder="对应SQL查询结果中作为订单唯一标识的列名，如：订单号"></el-input>
+        <el-form-item label="订单主键/去重字段" required>
+          <el-input v-model="editForm.order_key_field" placeholder="对应查询结果中作为单条数据唯一标识的列名，如：订单号 或 stock_key"></el-input>
+          <div class="text-[11px] text-gray-500 mt-0.5">
+            💡 提示：如果是马帮库存水位预警场景，可填 <code>stock_key</code> 自动以 [仓库ID-SKU] 进行按仓库独立去重与动态解锁。
+          </div>
+        </el-form-item>
+
+        <el-form-item v-if="editForm.data_source === 'api'" label="库存预警水位阈值">
+          <el-input-number v-model.number="editForm.stock_threshold" :min="0" :max="999999" placeholder="默认 10"></el-input-number>
+          <span class="text-xs text-gray-500 ml-2">任意仓库可用库存低于该阈值时自动触发飞书预警并艾特责任人</span>
         </el-form-item>
         
         <el-form-item label="推送通知模式" required>
@@ -941,6 +949,7 @@
           cron_expr: '',
           data_source: 'mysql',
           order_key_field: '订单号',
+          stock_threshold: 10,
           send_mode: 'batch',
           sql_text: '',
           api_config_json: '',
@@ -1139,6 +1148,7 @@
           testResult.value = null;
           if (sc) {
             editForm.value = JSON.parse(JSON.stringify(sc));
+            if (editForm.value.stock_threshold === undefined || editForm.value.stock_threshold === null) editForm.value.stock_threshold = 10;
             if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
             if (!editForm.value.data_source) editForm.value.data_source = 'mysql';
             if (editForm.value.api_config_json) {

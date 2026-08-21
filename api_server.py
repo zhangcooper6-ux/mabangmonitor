@@ -39,6 +39,7 @@ class ScenarioModel(BaseModel):
     enabled: int = 1
     send_mode: str = "batch"
     order_key_field: str = "订单号"
+    stock_threshold: Optional[int] = 10
     actions: List[Dict[str, Any]]
     data_source: str = "mysql"
     api_config_json: Optional[str] = ""
@@ -203,9 +204,9 @@ def create_scenario(sc: ScenarioModel):
     cursor = conn.cursor()
     try:
         cursor.execute("""
-        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
         conn.commit()
         sc_id = cursor.lastrowid
         conn.close()
@@ -220,9 +221,9 @@ def update_scenario(sc_id: int, sc: ScenarioModel):
     cursor = conn.cursor()
     cursor.execute("""
     UPDATE scenarios 
-    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
+    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": "场景更新成功"}
