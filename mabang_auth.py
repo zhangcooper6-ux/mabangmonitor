@@ -205,6 +205,11 @@ def fetch_mabang_api_paginated(
                         for wh in wh_list:
                             if isinstance(wh, dict):
                                 flat_item = dict(item)
+                                # 移除列表字段，防止嵌套列表污染
+                                flat_item.pop("warehouseList", None)
+                                flat_item.pop("warehouse", None)
+                                flat_item.pop("warehouse_list", None)
+                                flat_item.pop("warehouses", None)
                                 # 填充/覆盖仓库层级字段
                                 flat_item.update(wh)
                                 flat_item["stockSku"] = stock_sku

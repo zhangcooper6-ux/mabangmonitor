@@ -76,13 +76,22 @@ class ActionHandler:
         if not webhook_url:
             return False, "飞书 Webhook URL 为空，跳过批量发送。"
 
-        # 1. 导出 Excel
-        file_path, rel_url = ExcelExporter.generate_excel(scenario_name, rows)
+        # 1. 去重，避免同一次批量推送中由于重复记录展示相同的抽查预览
+        unique_rows = []
+        seen_keys = set()
+        for r in rows:
+            ukey = str(r.get("stock_key") or r.get("order_key") or r.get("订单号") or r.get("platformOrderId") or id(r))
+            if ukey not in seen_keys:
+                seen_keys.add(ukey)
+                unique_rows.append(r)
 
-        # 2. 统计归纳涉及的店铺/仓库与责任人信息
+        # 2. 导出 Excel
+        file_path, rel_url = ExcelExporter.generate_excel(scenario_name, unique_rows)
+
+        # 3. 统计归纳涉及的店铺/仓库与责任人信息
         shops_summary = {}
         at_users = set()
-        for r in rows:
+        for r in unique_rows:
             shop_name = str(r.get("warehouseName") or r.get("warehouse_name") or r.get("店铺名称") or r.get("shopName") or "未知")
             if shop_name not in shops_summary:
                 m = ActionHandler.get_shop_user_mapping(shop_name)
@@ -96,13 +105,22 @@ class ActionHandler:
                         uname = names[i] if i < len(names) else ""
                         at_users.add((uid, uname))
 
-        total_count = len(rows)
+        # 去重，避免同一次批量推送中由于重复记录展示相同的抽查预览
+        unique_rows = []
+        seen_keys = set()
+        for r in rows:
+            ukey = str(r.get("stock_key") or r.get("order_key") or r.get("订单号") or r.get("platformOrderId") or id(r))
+            if ukey not in seen_keys:
+                seen_keys.add(ukey)
+                unique_rows.append(r)
+
+        total_count = len(unique_rows)
         title = action_cfg.get("title") or f"⚠️ 【{scenario_name}】异常订单批量告警"
 
         # 3. 构建前 5 条抽查预览文本
         preview_text = ""
-        is_stock_scenario = any("warehouseName" in r or "stockSku" in r for r in rows)
-        for idx, r in enumerate(rows[:5], start=1):
+        is_stock_scenario = any("warehouseName" in r or "stockSku" in r for r in unique_rows)
+        for idx, r in enumerate(unique_rows[:5], start=1):
             if is_stock_scenario:
                 sku_val = r.get("stockSku") or r.get("stock_sku") or r.get("sku") or "-"
                 wh_val = r.get("warehouseName") or r.get("warehouse_name") or "-"

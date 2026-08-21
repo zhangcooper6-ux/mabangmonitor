@@ -151,6 +151,10 @@ class OrderMonitorEngine:
                                 for wh in wh_list:
                                     if isinstance(wh, dict):
                                         flat_item = dict(item)
+                                        flat_item.pop("warehouseList", None)
+                                        flat_item.pop("warehouse", None)
+                                        flat_item.pop("warehouse_list", None)
+                                        flat_item.pop("warehouses", None)
                                         flat_item.update(wh)
                                         flat_item["stockSku"] = stock_sku
                                         flat_item["gridCode"] = wh.get("gridCode") or grid_code
