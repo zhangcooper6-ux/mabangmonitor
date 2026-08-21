@@ -23,8 +23,22 @@ class ExcelExporter:
         filename = f"{clean_scenario}_{now_str}_{len(rows)}条.xlsx"
         file_path = os.path.join(EXPORTS_DIR, filename)
 
+        # 清理/截断过长的字符串字段，防止单个单元格超出 Excel 32767 字符上限
+        clean_rows = []
+        for r in rows:
+            clean_item = {}
+            for k, v in r.items():
+                if v is not None and isinstance(v, str) and len(v) > 32000:
+                    clean_item[k] = v[:32000] + "...[内容超长已截断]"
+                elif v is not None and isinstance(v, (dict, list)):
+                    v_str = str(v)
+                    clean_item[k] = v_str[:32000] + "...[内容超长已截断]" if len(v_str) > 32000 else v_str
+                else:
+                    clean_item[k] = v
+            clean_rows.append(clean_item)
+
         try:
-            df = pd.DataFrame(rows)
+            df = pd.DataFrame(clean_rows)
 
             # 使用 openpyxl 引擎保存，设置自适应列宽
             with pd.ExcelWriter(file_path, engine="openpyxl") as writer:
