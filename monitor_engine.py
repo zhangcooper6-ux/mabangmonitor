@@ -263,19 +263,14 @@ class OrderMonitorEngine:
                 state_record = cursor.fetchone()
                 
                 if avail_qty < threshold:
-                    # 低于水位
-                    if not state_record or state_record[0] == 0:
-                        # 处于未告警/已恢复解锁状态，首次跌破水位，触发告警！
-                        unprocessed.append((stock_key, row))
-                        cursor.execute(
-                            "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
-                            (name, stock_key, wh_id, wh_name, sku, avail_qty)
-                        )
-                    else:
-                        # 已经处于告警状态，且库存依然低于水位，不重复告警轰炸
-                        logger.info(f"SKU [{stock_key}] 库存 {avail_qty} 低于阈值 {threshold}，但当前处于锁定状态，跳过重复告警。")
+                    # 持续低于水位：加入推送列表，并记录/更新锁定状态与最新库存
+                    unprocessed.append((stock_key, row))
+                    cursor.execute(
+                        "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
+                        (name, stock_key, wh_id, wh_name, sku, avail_qty)
+                    )
                 else:
-                    # 库存恢复到水位以上 (补货完成)，自动解锁！
+                    # 库存恢复到水位阈值及以上 (补货完成)：不推送消息轰炸，且自动重置解锁状态！
                     if state_record and state_record[0] == 1:
                         logger.info(f"🎉 SKU [{stock_key}] 库存已恢复至 {avail_qty} (>= {threshold})，解封重置状态！")
                         cursor.execute(
