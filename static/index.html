@@ -147,15 +147,15 @@
             </el-table>
           </el-tab-pane>
 
-          <!-- Tab 2: 店铺责任人映射管理 -->
-          <el-tab-pane label="👥 店铺-责任人映射" name="shops">
+          <!-- Tab 2: 店铺与仓库责任人映射管理 -->
+          <el-tab-pane label="👥 店铺/仓库-责任人映射" name="shops">
             <div class="py-4 flex justify-between items-center">
-              <span class="text-gray-600 text-sm">设置店铺名称与运营责任人飞书 ID 的绑定关系，系统告警时将自动针对不同店铺精准艾特对应的人。</span>
-              <el-button type="success" size="small" icon="Plus" @click="openShopEditModal(null)">添加店铺责任人绑定</el-button>
+              <span class="text-gray-600 text-sm">设置店铺名称或仓库名称（如 <code>义乌仓</code>、<code>美国仓</code>）与责任人飞书 ID 的绑定关系，系统告警时将自动针对不同店铺或仓库精准艾特对应的人。</span>
+              <el-button type="success" size="small" icon="Plus" @click="openShopEditModal(null)">添加店铺/仓库责任人绑定</el-button>
             </div>
             <el-table :data="shopMappings" border stripe class="w-full">
               <el-table-column prop="id" label="ID" width="70" align="center"></el-table-column>
-              <el-table-column prop="shop_name" label="店铺名称 (MySQL中shopName)" min-width="180">
+              <el-table-column prop="shop_name" label="店铺/仓库名称" min-width="180">
                 <template #default="s">
                   <span class="font-bold text-indigo-700">{{ s.row.shop_name }}</span>
                 </template>
@@ -311,10 +311,13 @@
         <el-button type="primary" icon="Search" @click="confirmBatchSearch">确定搜索</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="shopModalVisible" :title="shopEditForm.id ? '编辑店铺责任人' : '添加店铺责任人绑定'" width="550px">
+    <el-dialog v-model="shopModalVisible" :title="shopEditForm.id ? '编辑店铺/仓库责任人' : '添加店铺/仓库责任人绑定'" width="550px">
       <el-form :model="shopEditForm" label-width="140px">
-        <el-form-item label="店铺名称 (ShopName)" required>
-          <el-input v-model="shopEditForm.shop_name" placeholder="必须与 MySQL 中 moh.shopName 一致"></el-input>
+        <el-form-item label="店铺/仓库名称" required>
+          <el-input v-model="shopEditForm.shop_name" placeholder="例：义乌仓 或 店铺全称 (需与仓库/店铺名称一致)"></el-input>
+          <div class="text-[11px] text-gray-500 mt-0.5">
+            💡 提示：对于库存预警场景，填入马帮返回的仓库名称（如 <code>义乌仓</code>）；系统告警时将自动根据仓库匹配并艾特对应责任人。
+          </div>
         </el-form-item>
         <el-form-item label="责任人姓名" required>
           <el-input v-model="shopEditForm.user_name" placeholder="例：张三"></el-input>
