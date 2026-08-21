@@ -197,8 +197,8 @@ def fetch_mabang_api_paginated(
             page_rows = []
             for item in extracted:
                 if isinstance(item, dict):
-                    # 如果元素中包含 warehouseList 或 warehouse_list 嵌套列表，按 [仓库 + SKU] 进行展开扁平化处理
-                    wh_list = item.get("warehouseList") or item.get("warehouse_list") or item.get("warehouses")
+                    # 如果元素中包含 warehouseList 或 warehouse 或 warehouse_list 嵌套列表，按 [仓库 + SKU] 进行展开扁平化处理
+                    wh_list = item.get("warehouseList") or item.get("warehouse") or item.get("warehouse_list") or item.get("warehouses")
                     if isinstance(wh_list, list) and len(wh_list) > 0:
                         stock_sku = item.get("stockSku") or item.get("stock_sku") or item.get("sku") or ""
                         grid_code = item.get("gridCode") or item.get("grid_code") or ""

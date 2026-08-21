@@ -144,7 +144,7 @@ class OrderMonitorEngine:
                     rows = []
                     for item in extracted:
                         if isinstance(item, dict):
-                            wh_list = item.get("warehouseList") or item.get("warehouse_list") or item.get("warehouses")
+                            wh_list = item.get("warehouseList") or item.get("warehouse") or item.get("warehouse_list") or item.get("warehouses")
                             if isinstance(wh_list, list) and len(wh_list) > 0:
                                 stock_sku = item.get("stockSku") or item.get("stock_sku") or item.get("sku") or ""
                                 grid_code = item.get("gridCode") or item.get("grid_code") or ""
