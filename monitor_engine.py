@@ -268,8 +268,8 @@ class OrderMonitorEngine:
                         # 处于未告警/已恢复解锁状态，首次跌破水位，触发告警！
                         unprocessed.append((stock_key, row))
                         cursor.execute(
-                            "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
-                            (name, stock_key, wh_id, sku, avail_qty)
+                            "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
+                            (name, stock_key, wh_id, wh_name, sku, avail_qty)
                         )
                     else:
                         # 已经处于告警状态，且库存依然低于水位，不重复告警轰炸
@@ -279,8 +279,8 @@ class OrderMonitorEngine:
                     if state_record and state_record[0] == 1:
                         logger.info(f"🎉 SKU [{stock_key}] 库存已恢复至 {avail_qty} (>= {threshold})，解封重置状态！")
                         cursor.execute(
-                            "UPDATE stock_water_level_state SET is_alerted = 0, last_stock = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?",
-                            (avail_qty, name, stock_key)
+                            "UPDATE stock_water_level_state SET is_alerted = 0, last_stock = ?, warehouse_name = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?",
+                            (avail_qty, wh_name, name, stock_key)
                         )
             conn.commit()
             conn.close()

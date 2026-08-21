@@ -654,9 +654,9 @@ def get_stock_water_level_states(scenario_name: str = None, search_key: str = No
         query += " AND is_alerted = ?"
         params.append(is_alerted)
     if search_key:
-        query += " AND (stock_key LIKE ? OR stock_sku LIKE ? OR warehouse_id LIKE ?)"
+        query += " AND (stock_key LIKE ? OR stock_sku LIKE ? OR warehouse_id LIKE ? OR warehouse_name LIKE ?)"
         term = f"%{search_key.strip()}%"
-        params.extend([term, term, term])
+        params.extend([term, term, term, term])
         
     query += " ORDER BY updated_at DESC LIMIT 500"
     cursor.execute(query, tuple(params))

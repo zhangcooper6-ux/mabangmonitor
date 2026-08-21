@@ -308,7 +308,12 @@
                 </template>
               </el-table-column>
               <el-table-column prop="stock_sku" label="SKU 编码" width="130" sortable align="center"></el-table-column>
-              <el-table-column prop="warehouse_id" label="仓库 ID" width="120" sortable align="center"></el-table-column>
+              <el-table-column prop="warehouse_name" label="仓库名称" width="160" sortable align="center">
+                <template #default="scope">
+                  <span class="font-medium text-gray-800">{{ scope.row.warehouse_name || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="warehouse_id" label="仓库 ID" width="110" sortable align="center"></el-table-column>
               <el-table-column prop="last_stock" label="最新记录库存数" width="140" align="center" sortable>
                 <template #default="scope">
                   <span class="font-bold font-mono" :class="scope.row.is_alerted === 1 ? 'text-red-600' : 'text-green-600'">{{ scope.row.last_stock }}</span>

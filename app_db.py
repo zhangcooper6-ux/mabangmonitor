@@ -81,6 +81,7 @@ def init_db():
         scenario_name TEXT NOT NULL,
         stock_key TEXT NOT NULL,
         warehouse_id TEXT,
+        warehouse_name TEXT,
         stock_sku TEXT,
         is_alerted INTEGER DEFAULT 0,
         last_stock INTEGER DEFAULT 0,
@@ -88,6 +89,10 @@ def init_db():
         UNIQUE(scenario_name, stock_key)
     )
     """)
+    try:
+        cursor.execute("ALTER TABLE stock_water_level_state ADD COLUMN warehouse_name TEXT")
+    except Exception:
+        pass
 
     # 2. 全局配置表 (存 MySQL 链接配置与系统设置)
     cursor.execute("""
