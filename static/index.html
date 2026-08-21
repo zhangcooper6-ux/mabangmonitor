@@ -167,9 +167,10 @@
                   <el-tag size="small">{{ s.row.id_type }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="150" align="center">
+              <el-table-column label="操作" width="200" align="center">
                 <template #default="s">
                   <el-button size="small" type="primary" link @click="openShopEditModal(s.row)">编辑</el-button>
+                  <el-button size="small" type="success" link @click="copyShopMapping(s.row)">复制</el-button>
                   <el-button size="small" type="danger" link @click="deleteShopMapping(s.row)">删除</el-button>
                 </template>
               </el-table-column>
@@ -1524,6 +1525,14 @@
           shopModalVisible.value = true;
         };
 
+        const copyShopMapping = (item) => {
+          const copyData = JSON.parse(JSON.stringify(item));
+          copyData.id = null;
+          copyData.shop_name = `${item.shop_name}_副本`;
+          shopEditForm.value = copyData;
+          shopModalVisible.value = true;
+        };
+
         const saveShopMapping = async () => {
           if (!shopEditForm.value.shop_name || !shopEditForm.value.user_name || !shopEditForm.value.feishu_user_id) {
             ElementPlus.ElMessage.warning('店铺名称、责任人及飞书ID不能为空');
@@ -1848,6 +1857,7 @@
           copyScenario,
           openShopModal,
           openShopEditModal,
+          copyShopMapping,
           saveShopMapping,
           deleteShopMapping,
           addAction,
