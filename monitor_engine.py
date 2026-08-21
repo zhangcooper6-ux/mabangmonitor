@@ -317,12 +317,13 @@ class OrderMonitorEngine:
                     success = ActionHandler.execute(action, row, scenario_name=name, order_key=order_key)
                     if not success:
                         all_success = False
-                # 该订单所有 Action 执行成功，标记防重
+                # 该订单所有 Action 执行成功，标记防重（若为动态水位锁场景则跳过全局 json 防重文件记录，避免干扰常规订单防重）
                 if all_success:
-                    shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
-                    user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
-                    order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
-                    self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
+                    if not is_stock_scenario or dedup_mode == "standard":
+                        shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
+                        user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
+                        order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
+                        self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
                     processed_count += 1
         else:
             # 模式 B: 批量汇总模式 (飞书卡片批量 + API/网页自动化逐单)
@@ -374,10 +375,11 @@ class OrderMonitorEngine:
                 is_final_success = feishu_success and web_batch_success and other_success
 
                 if is_final_success:
-                    shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
-                    user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
-                    order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
-                    self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
+                    if not is_stock_scenario or dedup_mode == "standard":
+                        shop_name = str(row.get("店铺名称") or row.get("shopName") or "")
+                        user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
+                        order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
+                        self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
                     processed_count += 1
 
             if feishu_actions and feishu_success:
