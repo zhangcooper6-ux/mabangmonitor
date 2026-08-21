@@ -85,12 +85,17 @@ def init_db():
         stock_sku TEXT,
         is_alerted INTEGER DEFAULT 0,
         last_stock INTEGER DEFAULT 0,
+        mute_alert INTEGER DEFAULT 0,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(scenario_name, stock_key)
     )
     """)
     try:
         cursor.execute("ALTER TABLE stock_water_level_state ADD COLUMN warehouse_name TEXT")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE stock_water_level_state ADD COLUMN mute_alert INTEGER DEFAULT 0")
     except Exception:
         pass
 

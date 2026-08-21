@@ -691,6 +691,7 @@ def upsert_stock_water_level_state(payload: Dict[str, Any]):
     stock_key = payload.get("stock_key", "").strip()
     last_stock = int(payload.get("last_stock", 0))
     is_alerted = int(payload.get("is_alerted", 1))
+    mute_alert = int(payload.get("mute_alert", 0))
 
     if not scenario_name or not stock_sku:
         raise HTTPException(status_code=400, detail="场景名称与 SKU 不能为空")
@@ -701,19 +702,42 @@ def upsert_stock_water_level_state(payload: Dict[str, Any]):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("""
-    INSERT INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, mute_alert, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(scenario_name, stock_key) DO UPDATE SET
         warehouse_id = excluded.warehouse_id,
         warehouse_name = excluded.warehouse_name,
         stock_sku = excluded.stock_sku,
         is_alerted = excluded.is_alerted,
         last_stock = excluded.last_stock,
+        mute_alert = excluded.mute_alert,
         updated_at = CURRENT_TIMESTAMP
-    """, (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock))
+    """, (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, mute_alert))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": f"成功保存水位追踪记录 [{stock_key}]"}
+
+@app.post("/api/stock-water-level/toggle-mute")
+def toggle_mute_stock_water_level_state(payload: Dict[str, Any]):
+    item_id = payload.get("id")
+    mute_alert = int(payload.get("mute_alert", 0))
+    scenario_name = payload.get("scenario_name", "").strip()
+    stock_key = payload.get("stock_key", "").strip()
+
+    conn = get_db()
+    cursor = conn.cursor()
+    if item_id:
+        cursor.execute("UPDATE stock_water_level_state SET mute_alert = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (mute_alert, item_id))
+    elif scenario_name and stock_key:
+        cursor.execute("UPDATE stock_water_level_state SET mute_alert = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?", (mute_alert, scenario_name, stock_key))
+    else:
+        conn.close()
+        raise HTTPException(status_code=400, detail="缺失目标记录标识")
+
+    conn.commit()
+    conn.close()
+    state_str = "已开启屏蔽提醒" if mute_alert == 1 else "已取消屏蔽 (正常提醒)"
+    return {"status": "ok", "message": state_str}
 
 @app.post("/api/stock-water-level/delete")
 def delete_stock_water_level_state(payload: Dict[str, Any]):

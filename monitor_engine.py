@@ -259,20 +259,34 @@ class OrderMonitorEngine:
                 else:
                     avail_qty = int(avail_qty)
                     
-                # 查询当前仓库+SKU的在库告警状态
+                # 查询当前仓库+SKU的在库告警状态与静音开关
                 cursor.execute(
-                    "SELECT is_alerted, last_stock FROM stock_water_level_state WHERE scenario_name = ? AND stock_key = ?",
+                    "SELECT is_alerted, last_stock, mute_alert FROM stock_water_level_state WHERE scenario_name = ? AND stock_key = ?",
                     (name, stock_key)
                 )
                 state_record = cursor.fetchone()
-                
-                if avail_qty < threshold:
-                    # 持续低于水位：加入推送列表，并记录/更新锁定状态与最新库存
+                mute_alert = int(state_record[2]) if (state_record and len(state_record) > 2 and state_record[2] is not None) else 0
+
+                if mute_alert == 1:
+                    # 开启了屏蔽/静音开关：不触发提醒，仅刷新最新库存
+                    if state_record:
+                        cursor.execute(
+                            "UPDATE stock_water_level_state SET last_stock = ?, warehouse_name = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?",
+                            (avail_qty, wh_name, name, stock_key)
+                        )
+                elif avail_qty < threshold:
+                    # 持续低于水位且未静音：加入推送列表，并记录/更新锁定状态与最新库存
                     unprocessed.append((stock_key, row))
-                    cursor.execute(
-                        "INSERT OR REPLACE INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)",
-                        (name, stock_key, wh_id, wh_name, sku, avail_qty)
-                    )
+                    if state_record:
+                        cursor.execute(
+                            "UPDATE stock_water_level_state SET is_alerted = 1, last_stock = ?, warehouse_name = ?, updated_at = CURRENT_TIMESTAMP WHERE scenario_name = ? AND stock_key = ?",
+                            (avail_qty, wh_name, name, stock_key)
+                        )
+                    else:
+                        cursor.execute(
+                            "INSERT INTO stock_water_level_state (scenario_name, stock_key, warehouse_id, warehouse_name, stock_sku, is_alerted, last_stock, mute_alert, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, 0, CURRENT_TIMESTAMP)",
+                            (name, stock_key, wh_id, wh_name, sku, avail_qty)
+                        )
                 else:
                     # 库存恢复到水位阈值及以上 (补货完成)：不推送消息轰炸，且自动重置解锁状态！
                     if state_record and state_record[0] == 1:

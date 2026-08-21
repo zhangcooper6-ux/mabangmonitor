@@ -330,6 +330,20 @@
                   <el-tag v-else type="success" size="small">🟢 正常 / 已补货解锁</el-tag>
                 </template>
               </el-table-column>
+              <el-table-column prop="mute_alert" label="屏蔽/静音提醒" width="160" align="center" sortable>
+                <template #default="scope">
+                  <el-switch
+                    v-model="scope.row.mute_alert"
+                    :active-value="1"
+                    :inactive-value="0"
+                    active-text="🔇 屏蔽提醒"
+                    inactive-text="🔔 正常提醒"
+                    inline-prompt
+                    style="--el-switch-on-color: #f56c6c; --el-switch-off-color: #67c23a"
+                    @change="toggleWaterLevelMute(scope.row)">
+                  </el-switch>
+                </template>
+              </el-table-column>
               <el-table-column prop="updated_at" label="最后状态更新时间" width="170" align="center" sortable>
                 <template #default="scope">
                   <span class="text-xs font-mono text-gray-600">{{ scope.row.updated_at }}</span>
@@ -433,6 +447,16 @@
             <el-radio :label="1">🔴 告警锁定中 (低于水位)</el-radio>
             <el-radio :label="0">🟢 正常 / 已解锁 (高于水位)</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item label="屏蔽提醒开关">
+          <el-switch
+            v-model="waterLevelForm.mute_alert"
+            :active-value="1"
+            :inactive-value="0"
+            active-text="🔇 开启屏蔽 (不再触发预警提醒)"
+            inactive-text="🔔 正常走判断逻辑"
+            style="--el-switch-on-color: #f56c6c; --el-switch-off-color: #67c23a">
+          </el-switch>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -963,10 +987,26 @@
               warehouse_name: '',
               stock_key: '',
               last_stock: 0,
-              is_alerted: 1
+              is_alerted: 1,
+              mute_alert: 0
             };
           }
           waterLevelModalVisible.value = true;
+        };
+
+        const toggleWaterLevelMute = async (row) => {
+          try {
+            const res = await axios.post('/api/stock-water-level/toggle-mute', {
+              id: row.id,
+              scenario_name: row.scenario_name,
+              stock_key: row.stock_key,
+              mute_alert: row.mute_alert
+            });
+            ElementPlus.ElMessage.success(res.data.message || '更改屏蔽状态成功');
+          } catch(e) {
+            row.mute_alert = row.mute_alert === 1 ? 0 : 1;
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '更改屏蔽状态失败');
+          }
         };
 
         const saveWaterLevelForm = async () => {
@@ -1757,6 +1797,7 @@
           fetchWaterLevelStates,
           resetWaterLevelStates,
           unlockSingleWaterLevel,
+          toggleWaterLevelMute,
           selectedWaterLevelRows,
           waterLevelModalVisible,
           waterLevelForm,
