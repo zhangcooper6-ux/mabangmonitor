@@ -245,11 +245,13 @@ class ActionHandler:
             logger.warning(f"模板格式化部分异常: {e}，进行基本渲染")
             formatted_content = template_str
 
-        # 如果无绑定关系（user_id 为空），将模板中可能残留的空艾特标签清理为普通纯文本
+        # 如果无绑定关系（user_id 为空），将模板中可能残留的空艾特标签清理为普通纯文本，保持卡片正常推送
         if not user_id:
             formatted_content = formatted_content.replace('<at user_id=""></at>', '')
             formatted_content = formatted_content.replace('<at user_id="">未绑定</at>', '未绑定')
             formatted_content = formatted_content.replace('<at id=></at>', '')
+            formatted_content = formatted_content.replace('<at user_id="{feishu_user_id}">{责任人}</at>', '未绑定责任人')
+            formatted_content = formatted_content.replace('<at id={feishu_user_id}>{责任人}</at>', '未绑定责任人')
 
         if msg_type == "interactive":
             # 飞书卡片消息中 Markdown 的艾特语法说明:
