@@ -774,6 +774,103 @@ def batch_delete_stock_water_level_state(payload: Dict[str, Any]):
     conn.close()
     return {"status": "ok", "message": f"已成功批量删除 {count} 条水位记录"}
 
+
+# ---------------- 物理仓与逻辑仓映射管理 API ----------------
+
+@app.get("/api/physical-warehouses/list")
+def get_physical_warehouse_mappings(scenario_name: str = "", keyword: str = ""):
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    sql = "SELECT id, physical_name, logical_warehouses, scenario_name, remark, updated_at FROM physical_warehouse_mappings WHERE 1=1"
+    params = []
+
+    if scenario_name:
+        sql += " AND (scenario_name = '' OR scenario_name = ?)"
+        params.append(scenario_name)
+
+    if keyword:
+        sql += " AND (physical_name LIKE ? OR logical_warehouses LIKE ? OR remark LIKE ?)"
+        kw = f"%{keyword}%"
+        params.extend([kw, kw, kw])
+
+    sql += " ORDER BY id DESC"
+    cursor.execute(sql, params)
+    rows = cursor.fetchall()
+    conn.close()
+
+    res = []
+    for r in rows:
+        res.append({
+            "id": r["id"],
+            "physical_name": r["physical_name"],
+            "logical_warehouses": r["logical_warehouses"],
+            "scenario_name": r["scenario_name"],
+            "remark": r["remark"],
+            "updated_at": r["updated_at"]
+        })
+    return {"status": "ok", "data": res}
+
+
+@app.post("/api/physical-warehouses/upsert")
+def upsert_physical_warehouse_mapping(payload: Dict[str, Any]):
+    mapping_id = payload.get("id")
+    physical_name = payload.get("physical_name", "").strip()
+    logical_warehouses = payload.get("logical_warehouses", "").strip()
+    scenario_name = payload.get("scenario_name", "").strip()
+    remark = payload.get("remark", "").strip()
+
+    if not physical_name or not logical_warehouses:
+        raise HTTPException(status_code=400, detail="物理仓名称与关联逻辑仓列表不能为空")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if mapping_id:
+        cursor.execute("""
+        UPDATE physical_warehouse_mappings
+        SET physical_name = ?, logical_warehouses = ?, scenario_name = ?, remark = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """, (physical_name, logical_warehouses, scenario_name, remark, mapping_id))
+    else:
+        cursor.execute("""
+        INSERT INTO physical_warehouse_mappings (physical_name, logical_warehouses, scenario_name, remark, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """, (physical_name, logical_warehouses, scenario_name, remark))
+
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"成功保存物理仓映射 [{physical_name}]"}
+
+
+@app.post("/api/physical-warehouses/delete")
+def delete_physical_warehouse_mapping(payload: Dict[str, Any]):
+    mapping_id = payload.get("id")
+    if not mapping_id:
+        raise HTTPException(status_code=400, detail="缺失 ID 参数")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM physical_warehouse_mappings WHERE id = ?", (mapping_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "已成功删除物理仓映射记录"}
+
+
+@app.post("/api/physical-warehouses/batch-delete")
+def batch_delete_physical_warehouse_mappings(payload: Dict[str, Any]):
+    ids = payload.get("ids", [])
+    if not ids or not isinstance(ids, list):
+        raise HTTPException(status_code=400, detail="缺失有效 ids 参数")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    placeholders = ",".join(["?"] * len(ids))
+    cursor.execute(f"DELETE FROM physical_warehouse_mappings WHERE id IN ({placeholders})", ids)
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"成功批量删除 {len(ids)} 条物理仓映射记录"}
+
 @app.post("/api/dedup/remove-scenario")
 def remove_dedup_scenario(payload: Dict[str, str]):
     scenario_name = payload.get("scenario_name", "").strip()

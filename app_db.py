@@ -132,6 +132,18 @@ def init_db():
     )
     """)
 
+    # 6. 物理仓与逻辑仓映射表 (用于虚拟仓库存合并汇总计算)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS physical_warehouse_mappings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        physical_name TEXT NOT NULL,
+        logical_warehouses TEXT NOT NULL,
+        scenario_name TEXT DEFAULT '',
+        remark TEXT DEFAULT '',
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
     # 初始默认 MySQL 配置
     default_mysql = {
         "host": "127.0.0.1",

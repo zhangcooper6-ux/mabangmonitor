@@ -360,6 +360,71 @@
             </el-table>
           </el-tab-pane>
 
+          <!-- 6. 物理仓与逻辑仓映射配置 (Physical Warehouse Mappings) -->
+          <el-tab-pane label="🏭 物理仓/逻辑仓映射" name="physical_wh">
+            <div class="flex flex-wrap justify-between items-center mb-4 gap-3 bg-white p-3 rounded shadow-sm">
+              <div class="flex items-center gap-3">
+                <el-input v-model="physicalWhKeyword" placeholder="搜索物理仓 / 逻辑仓名称..." clearable style="width: 260px" @clear="fetchPhysicalWhMappings" @keyup.enter="fetchPhysicalWhMappings">
+                  <template #prefix><el-icon><Search /></el-icon></template>
+                </el-input>
+                <el-select v-model="physicalWhFilterScenario" placeholder="筛选所属场景" clearable style="width: 220px" @change="fetchPhysicalWhMappings">
+                  <el-option label="所有/通用场景" value=""></el-option>
+                  <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+                </el-select>
+                <el-button type="primary" @click="fetchPhysicalWhMappings">查询</el-button>
+              </div>
+              <div class="flex items-center gap-2">
+                <el-button type="success" @click="openPhysicalWhModal(null)">➕ 新增物理仓映射</el-button>
+                <el-button type="danger" :disabled="!selectedPhysicalWhRows.length" @click="batchDeletePhysicalWh">🗑️ 批量删除 ({{ selectedPhysicalWhRows.length }})</el-button>
+              </div>
+            </div>
+
+            <div class="bg-blue-50 border border-blue-200 text-blue-800 p-3 rounded mb-3 text-xs">
+              💡 <strong>功能说明：</strong> 当马帮 API 返回的库存数据按多个逻辑仓/虚拟仓划分，且实际物理上属于同一个仓库时，在此配置物理仓与逻辑仓的映射关系。系统会在触发水位预警判定前，自动将相同 SKU 在同一物理仓下的各个逻辑仓库存合并汇总，再进行预警水位比对与责任人通知！
+            </div>
+
+            <el-table :data="physicalWhItems" border stripe style="width: 100%" @selection-change="handlePhysicalWhSelectionChange">
+              <el-table-column type="selection" width="45" align="center"></el-table-column>
+              <el-table-column prop="physical_name" label="物理仓名称" width="180" sortable>
+                <template #default="scope">
+                  <span class="font-bold text-gray-800">🏭 {{ scope.row.physical_name }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="logical_warehouses" label="关联逻辑仓 / 虚拟仓列表" min-width="260">
+                <template #default="scope">
+                  <div class="flex flex-wrap gap-1">
+                    <el-tag v-for="(wh, idx) in scope.row.logical_warehouses.split(',')" :key="idx" size="small" type="info">
+                      {{ wh.strip ? wh.strip() : wh }}
+                    </el-tag>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="scenario_name" label="适用监控场景" width="200">
+                <template #default="scope">
+                  <el-tag v-if="!scope.row.scenario_name" type="success" size="small">🌐 通用 (所有场景生效)</el-tag>
+                  <el-tag v-else type="primary" size="small">{{ scope.row.scenario_name }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="remark" label="备注" min-width="150">
+                <template #default="scope">
+                  <span class="text-xs text-gray-500">{{ scope.row.remark || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="updated_at" label="更新时间" width="160" align="center" sortable>
+                <template #default="scope">
+                  <span class="text-xs font-mono text-gray-600">{{ scope.row.updated_at }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="180" align="center">
+                <template #default="scope">
+                  <el-button size="small" type="primary" link @click="openPhysicalWhModal(scope.row)">编辑</el-button>
+                  <el-button size="small" type="success" link @click="copyPhysicalWhMapping(scope.row)">复制</el-button>
+                  <el-button size="small" type="danger" link @click="deletePhysicalWhMapping(scope.row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
         </el-tabs>
       </div>
 
@@ -463,6 +528,31 @@
       <template #footer>
         <el-button @click="waterLevelModalVisible = false">取消</el-button>
         <el-button type="primary" @click="saveWaterLevelForm">保存提交</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增/编辑 物理仓映射 Modal -->
+    <el-dialog v-model="physicalWhModalVisible" :title="physicalWhForm.id ? '✏️ 编辑物理仓映射' : '➕ 新增物理仓映射'" width="560px" destroy-on-close>
+      <el-form :model="physicalWhForm" label-width="140px" class="space-y-4">
+        <el-form-item label="物理仓名称" required>
+          <el-input v-model="physicalWhForm.physical_name" placeholder="例如：菲律宾物理仓 / 义乌物理总仓"></el-input>
+        </el-form-item>
+        <el-form-item label="关联逻辑仓列表" required>
+          <el-input type="textarea" :rows="3" v-model="physicalWhForm.logical_warehouses" placeholder="例如：菲律宾-元仓, 菲律宾-备货仓 (多个逻辑仓名称使用英文逗号隔开)"></el-input>
+        </el-form-item>
+        <el-form-item label="适用监控场景">
+          <el-select v-model="physicalWhForm.scenario_name" placeholder="留空表示应用于所有监控场景" clearable class="w-full">
+            <el-option label="🌐 通用 (适用于所有监控场景)" value=""></el-option>
+            <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注说明">
+          <el-input v-model="physicalWhForm.remark" placeholder="可选输入备注信息"></el-input>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="physicalWhModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="savePhysicalWhMapping">保存提交</el-button>
       </template>
     </el-dialog>
 
@@ -969,8 +1059,107 @@
           warehouse_name: '',
           stock_key: '',
           last_stock: 0,
-          is_alerted: 1
+          is_alerted: 1,
+          mute_alert: 0
         });
+
+        // 物理仓与逻辑仓映射状态
+        const physicalWhItems = ref([]);
+        const physicalWhKeyword = ref('');
+        const physicalWhFilterScenario = ref('');
+        const selectedPhysicalWhRows = ref([]);
+        const physicalWhModalVisible = ref(false);
+        const physicalWhForm = ref({
+          id: null,
+          physical_name: '',
+          logical_warehouses: '',
+          scenario_name: '',
+          remark: ''
+        });
+
+        const fetchPhysicalWhMappings = async () => {
+          try {
+            const res = await axios.get('/api/physical-warehouses/list', {
+              params: {
+                scenario_name: physicalWhFilterScenario.value,
+                keyword: physicalWhKeyword.value
+              }
+            });
+            physicalWhItems.value = res.data.data || [];
+          } catch(e) {
+            console.error('获取物理仓映射失败:', e);
+          }
+        };
+
+        const handlePhysicalWhSelectionChange = (val) => {
+          selectedPhysicalWhRows.value = val;
+        };
+
+        const openPhysicalWhModal = (row) => {
+          if (row) {
+            physicalWhForm.value = JSON.parse(JSON.stringify(row));
+          } else {
+            physicalWhForm.value = {
+              id: null,
+              physical_name: '',
+              logical_warehouses: '',
+              scenario_name: physicalWhFilterScenario.value || '',
+              remark: ''
+            };
+          }
+          physicalWhModalVisible.value = true;
+        };
+
+        const copyPhysicalWhMapping = (row) => {
+          const copyData = JSON.parse(JSON.stringify(row));
+          copyData.id = null;
+          copyData.physical_name = `${row.physical_name}_副本`;
+          physicalWhForm.value = copyData;
+          physicalWhModalVisible.value = true;
+        };
+
+        const savePhysicalWhMapping = async () => {
+          if (!physicalWhForm.value.physical_name || !physicalWhForm.value.logical_warehouses) {
+            ElementPlus.ElMessage.warning('物理仓名称与关联逻辑仓列表不能为空');
+            return;
+          }
+          try {
+            const res = await axios.post('/api/physical-warehouses/upsert', physicalWhForm.value);
+            ElementPlus.ElMessage.success(res.data.message || '保存物理仓映射成功');
+            physicalWhModalVisible.value = false;
+            fetchPhysicalWhMappings();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存物理仓映射失败');
+          }
+        };
+
+        const deletePhysicalWhMapping = async (row) => {
+          try {
+            await ElementPlus.ElMessageBox.confirm(`确定要删除物理仓映射 [${row.physical_name}] 吗？`, '删除确认', { type: 'warning' });
+            const res = await axios.post('/api/physical-warehouses/delete', { id: row.id });
+            ElementPlus.ElMessage.success(res.data.message || '已成功删除');
+            fetchPhysicalWhMappings();
+          } catch(e) {
+            if (e !== 'cancel') {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '删除失败');
+            }
+          }
+        };
+
+        const batchDeletePhysicalWh = async () => {
+          if (!selectedPhysicalWhRows.value.length) return;
+          try {
+            const ids = selectedPhysicalWhRows.value.map(r => r.id);
+            await ElementPlus.ElMessageBox.confirm(`确定要批量删除选中的 ${ids.length} 条物理仓映射记录吗？`, '批量删除确认', { type: 'warning' });
+            const res = await axios.post('/api/physical-warehouses/batch-delete', { ids });
+            ElementPlus.ElMessage.success(res.data.message || '批量删除成功');
+            fetchPhysicalWhMappings();
+          } catch(e) {
+            if (e !== 'cancel') {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '批量删除失败');
+            }
+          }
+        };
 
         const handleWaterLevelSelectionChange = (val) => {
           selectedWaterLevelRows.value = val || [];
@@ -1787,6 +1976,7 @@
           fetchLogs();
           fetchDedup();
           fetchWaterLevelStates();
+          fetchPhysicalWhMappings();
         });
 
         return {
@@ -1815,6 +2005,19 @@
           saveWaterLevelForm,
           deleteSingleWaterLevel,
           batchDeleteWaterLevel,
+          physicalWhItems,
+          physicalWhKeyword,
+          physicalWhFilterScenario,
+          selectedPhysicalWhRows,
+          physicalWhModalVisible,
+          physicalWhForm,
+          fetchPhysicalWhMappings,
+          handlePhysicalWhSelectionChange,
+          openPhysicalWhModal,
+          copyPhysicalWhMapping,
+          savePhysicalWhMapping,
+          deletePhysicalWhMapping,
+          batchDeletePhysicalWh,
           dedupCount,
           dedupItems,
           selectedDedupRows,

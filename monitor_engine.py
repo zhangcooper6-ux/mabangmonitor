@@ -239,6 +239,82 @@ class OrderMonitorEngine:
             raw_target_wh = scenario.get("target_warehouses") or ""
             target_warehouses = [w.strip() for w in raw_target_wh.replace("，", ",").split(",") if w.strip()]
 
+            # 1. 检查物理仓与逻辑仓映射配置 (如果有配置，按物理仓对应的逻辑仓合并同 SKU 库存)
+            cursor.execute(
+                "SELECT physical_name, logical_warehouses FROM physical_warehouse_mappings WHERE scenario_name = '' OR scenario_name = ?",
+                (name,)
+            )
+            pw_rows = cursor.fetchall()
+            if pw_rows:
+                logical_to_physical = {}
+                for pw in pw_rows:
+                    p_name = pw[0].strip()
+                    logicals = [w.strip() for w in (pw[1] or "").replace("，", ",").split(",") if w.strip()]
+                    for lw in logicals:
+                        logical_to_physical[lw] = p_name
+
+                grouped_rows = {}
+                for row in rows:
+                    wh_id = str(row.get("warehouseId") or row.get("warehouse_id") or "").strip()
+                    wh_name = str(row.get("warehouseName") or row.get("warehouse_name") or "").strip()
+                    sku = str(row.get("stockSku") or row.get("stock_sku") or "").strip()
+
+                    # 尝试匹配映射的物理仓
+                    target_p_name = None
+                    if wh_name in logical_to_physical:
+                        target_p_name = logical_to_physical[wh_name]
+                    elif wh_id in logical_to_physical:
+                        target_p_name = logical_to_physical[wh_id]
+                    else:
+                        for lw_key, p_val in logical_to_physical.items():
+                            if lw_key and (lw_key in wh_name or lw_key == wh_id):
+                                target_p_name = p_val
+                                break
+
+                    final_wh_name = target_p_name if target_p_name else wh_name
+                    group_key = (final_wh_name, sku)
+
+                    if group_key not in grouped_rows:
+                        grouped_rows[group_key] = {
+                            "base_row": dict(row),
+                            "items": []
+                        }
+                    grouped_rows[group_key]["items"].append(row)
+
+                rolled_rows = []
+                for (final_wh_name, sku), g_data in grouped_rows.items():
+                    r = dict(g_data["base_row"])
+                    items = g_data["items"]
+                    
+                    sum_avail = 0
+                    sum_stock = 0
+                    logical_names = []
+                    for item in items:
+                        av = item.get("availableStockQuantity")
+                        if av is None:
+                            av = item.get("stockQuantity", 0)
+                        sum_avail += int(av or 0)
+
+                        sq = item.get("stockQuantity")
+                        sum_stock += int(sq or 0)
+
+                        l_name = item.get("warehouseName") or item.get("warehouse_name") or ""
+                        if l_name and l_name not in logical_names:
+                            logical_names.append(l_name)
+
+                    r["warehouseName"] = final_wh_name
+                    r["warehouse_name"] = final_wh_name
+                    r["warehouseId"] = final_wh_name
+                    r["warehouse_id"] = final_wh_name
+                    r["availableStockQuantity"] = sum_avail
+                    r["stockQuantity"] = sum_stock
+                    r["stock_key"] = f"{final_wh_name}-{sku}"
+                    if len(logical_names) > 1:
+                        r["subLogicalWarehouses"] = ", ".join(logical_names)
+                    rolled_rows.append(r)
+
+                rows = rolled_rows
+
             unprocessed = []
             for row in rows:
                 stock_key = str(row.get("stock_key") or row.get("stockSku") or "")
