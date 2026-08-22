@@ -117,10 +117,17 @@ class ActionHandler:
         total_count = len(unique_rows)
         title = action_cfg.get("title") or f"⚠️ 【{scenario_name}】异常订单批量告警"
 
-        # 3. 构建前 5 条抽查预览文本
+        # 3. 构建抽查预览文本 (支持配置 preview_limit 动态控制预览条数，默认 5 条)
+        try:
+            preview_limit = int(action_cfg.get("preview_limit", 5))
+        except (ValueError, TypeError):
+            preview_limit = 5
+        if preview_limit <= 0:
+            preview_limit = 5
+
         preview_text = ""
         is_stock_scenario = any("warehouseName" in r or "stockSku" in r for r in unique_rows)
-        for idx, r in enumerate(unique_rows[:5], start=1):
+        for idx, r in enumerate(unique_rows[:preview_limit], start=1):
             if is_stock_scenario:
                 sku_val = r.get("stockSku") or r.get("stock_sku") or r.get("sku") or "-"
                 wh_val = r.get("warehouseName") or r.get("warehouse_name") or "-"
@@ -130,7 +137,7 @@ class ActionHandler:
                 ord_id = r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]
                 shp = r.get("店铺名称") or r.get("shopName") or ""
                 preview_text += f"{idx}. 订单号: `{ord_id}` | 店铺: {shp}\n"
-        if total_count > 5:
+        if total_count > preview_limit:
             preview_text += f"…… (共 {total_count} 条，完整明细见导出的 Excel 文件)\n"
 
         # 4. 店铺与责任人分布说明
