@@ -1,12 +1,14 @@
 import json
 import time
+import datetime
 import threading
 import logging
 from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from pydantic import BaseModel
+import urllib.parse
 
 from app_db import get_db, init_db
 from db_manager import DBManager
@@ -275,8 +277,9 @@ def export_scenario_config(sc_id: int):
     }
     
     filename = f"scenario_config_{r.get('name')}.json"
+    encoded_filename = urllib.parse.quote(filename)
     headers = {
-        "Content-Disposition": f"attachment; filename*=UTF-8''{requests.utils.quote(filename)}"
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"
     }
     return JSONResponse(content=export_data, headers=headers)
 
