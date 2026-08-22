@@ -88,7 +88,7 @@
                 <el-button type="success" icon="Upload" plain @click="triggerScenarioImport">
                   📥 导入场景配置 (.json)
                 </el-button>
-                <input type="file" ref="scenarioFileInput" accept=".json" class="hidden" @change="handleScenarioFileImport" />
+                <input type="file" id="scenarioFileInput" accept=".json" class="hidden" @change="handleScenarioFileImport" />
                 <el-button type="primary" icon="Plus" @click="openScenarioModal(null)">
                   新增监控场景
                 </el-button>
@@ -1390,16 +1390,13 @@
           });
         });
 
-        const scenarioFileInput = ref(null);
-
         const exportScenarioConfig = (row) => {
           window.open(`/api/scenarios/${row.id}/export`, '_blank');
         };
 
         const triggerScenarioImport = () => {
-          if (scenarioFileInput.value) {
-            scenarioFileInput.value.click();
-          }
+          const el = document.getElementById('scenarioFileInput');
+          if (el) el.click();
         };
 
         const handleScenarioFileImport = (event) => {
@@ -2139,7 +2136,6 @@
           serverBaseUrl,
           editForm,
           shopEditForm,
-          scenarioFileInput,
           exportScenarioConfig,
           triggerScenarioImport,
           handleScenarioFileImport,
