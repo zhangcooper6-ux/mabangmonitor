@@ -240,6 +240,103 @@ def delete_scenario(sc_id: int):
     conn.close()
     return {"status": "ok", "message": "场景已成功删除"}
 
+@app.get("/api/scenarios/{sc_id}/export")
+def export_scenario_config(sc_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM scenarios WHERE id = ?", (sc_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="指定场景不存在")
+    
+    r = dict(row)
+    # 构建结构化的场景导出 JSON 配置包
+    export_data = {
+        "version": "1.0",
+        "type": "scenario_config",
+        "exported_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "scenario": {
+            "name": r.get("name"),
+            "description": r.get("description") or "",
+            "sql_text": r.get("sql_text") or "",
+            "enabled": r.get("enabled", 1),
+            "send_mode": r.get("send_mode") or "batch",
+            "order_key_field": r.get("order_key_field") or "订单号",
+            "data_source": r.get("data_source") or "mysql",
+            "cron_expr": r.get("cron_expr") or "",
+            "stock_threshold": r.get("stock_threshold") if r.get("stock_threshold") is not None else 10,
+            "target_warehouses": r.get("target_warehouses") or "",
+            "dedup_mode": r.get("dedup_mode") or "water_level",
+            "actions": json.loads(r['actions_json']) if r.get('actions_json') else [],
+            "api_config": json.loads(r['api_config_json']) if r.get('api_config_json') else None,
+            "manual_orders_text": r.get("manual_orders_text") or ""
+        }
+    }
+    
+    filename = f"scenario_config_{r.get('name')}.json"
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{requests.utils.quote(filename)}"
+    }
+    return JSONResponse(content=export_data, headers=headers)
+
+
+@app.post("/api/scenarios/import")
+def import_scenario_config(payload: Dict[str, Any]):
+    # 支持直接上传场景对象或配置包包裹格式
+    sc_data = payload.get("scenario") if "scenario" in payload else payload
+    if not sc_data or not isinstance(sc_data, dict):
+        raise HTTPException(status_code=400, detail="导入配置格式非法")
+    
+    name = sc_data.get("name")
+    if not name or not str(name).strip():
+        raise HTTPException(status_code=400, detail="场景配置缺失必填字段: name")
+    
+    name = str(name).strip()
+    description = sc_data.get("description", "")
+    sql_text = sc_data.get("sql_text", "")
+    enabled = 1 if sc_data.get("enabled", 1) else 0
+    send_mode = sc_data.get("send_mode", "batch")
+    order_key_field = sc_data.get("order_key_field", "订单号")
+    data_source = sc_data.get("data_source", "mysql")
+    cron_expr = sc_data.get("cron_expr", "")
+    stock_threshold = sc_data.get("stock_threshold", 10)
+    target_warehouses = sc_data.get("target_warehouses", "")
+    dedup_mode = sc_data.get("dedup_mode", "water_level")
+    actions = sc_data.get("actions", [])
+    api_config = sc_data.get("api_config", None)
+    api_config_json = json.dumps(api_config) if api_config else ""
+    manual_orders_text = sc_data.get("manual_orders_text", "")
+    actions_json = json.dumps(actions)
+    
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    # 判断同名场景是否存在
+    cursor.execute("SELECT id FROM scenarios WHERE name = ?", (name,))
+    exist = cursor.fetchone()
+    
+    if exist:
+        sc_id = exist["id"]
+        cursor.execute("""
+        UPDATE scenarios 
+        SET description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """, (description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr, sc_id))
+        msg = f"检测到同名场景 [{name}]，已更新覆盖所有配置！"
+    else:
+        cursor.execute("""
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr))
+        sc_id = cursor.lastrowid
+        msg = f"成功导入新建监控场景 [{name}]！"
+        
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "id": sc_id, "message": msg}
+
+
 @app.post("/api/scenarios/{sc_id}/toggle")
 def toggle_scenario(sc_id: int, payload: Dict[str, int]):
     enabled = payload.get("enabled", 1)

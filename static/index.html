@@ -84,9 +84,15 @@
           <el-tab-pane label="🔍 监控场景管理" name="scenarios">
             <div class="py-2.5 flex justify-between items-center">
               <span class="text-gray-600 text-sm">管理并扩充需要轮询查询的特定订单 SQL 过滤规则及后续触发动作。在模板中使用 <code class="bg-gray-100 text-indigo-700 px-1 font-mono">{责任人}</code> 可自动替换为对应店铺负责人并艾特。</span>
-              <el-button type="primary" icon="Plus" @click="openScenarioModal(null)">
-                新增监控场景
-              </el-button>
+              <div class="space-x-2">
+                <el-button type="success" icon="Upload" plain @click="triggerScenarioImport">
+                  📥 导入场景配置 (.json)
+                </el-button>
+                <input type="file" ref="scenarioFileInput" accept=".json" class="hidden" @change="handleScenarioFileImport" />
+                <el-button type="primary" icon="Plus" @click="openScenarioModal(null)">
+                  新增监控场景
+                </el-button>
+              </div>
             </div>
 
             <el-table :data="scenarios" v-loading="loadingScenarios" border stripe class="w-full">
@@ -136,11 +142,12 @@
                   <el-switch v-model="scope.row.enabled" :active-value="1" :inactive-value="0" @change="toggleScenario(scope.row)"></el-switch>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="260" align="center">
+              <el-table-column label="操作" width="320" align="center">
                 <template #default="scope">
                   <el-button size="small" type="primary" link :loading="!!runningScenarioIds[scope.row.id]" @click="runSingleScenario(scope.row)">试运行</el-button>
                   <el-button size="small" type="primary" link @click="openScenarioModal(scope.row)">编辑</el-button>
-                  <el-button size="small" type="success" link @click="copyScenario(scope.row)">复制</el-button>
+                  <el-button size="small" type="success" link @click="exportScenarioConfig(scope.row)">导出</el-button>
+                  <el-button size="small" type="warning" link @click="copyScenario(scope.row)">复制</el-button>
                   <el-button size="small" type="danger" link @click="deleteScenario(scope.row)">删除</el-button>
                 </template>
               </el-table-column>
@@ -1383,7 +1390,37 @@
           });
         });
 
-        const scenarioModalVisible = ref(false);
+        const scenarioFileInput = ref(null);
+
+        const exportScenarioConfig = (row) => {
+          window.open(`/api/scenarios/${row.id}/export`, '_blank');
+        };
+
+        const triggerScenarioImport = () => {
+          if (scenarioFileInput.value) {
+            scenarioFileInput.value.click();
+          }
+        };
+
+        const handleScenarioFileImport = (event) => {
+          const file = event.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = async (e) => {
+            try {
+              const jsonConfig = JSON.parse(e.target.result);
+              const res = await axios.post('/api/scenarios/import', jsonConfig);
+              ElementPlus.ElMessage.success(res.data.message || '场景配置导入成功！');
+              fetchScenarios();
+            } catch (err) {
+              console.error('导入场景配置失败:', err);
+              ElementPlus.ElMessage.error(err.response?.data?.detail || '导入场景失败：请检查 JSON 配置文件格式');
+            } finally {
+              event.target.value = '';
+            }
+          };
+          reader.readAsText(file);
+        };
         const configModalVisible = ref(false);
         const shopModalVisible = ref(false);
         const addDedupModalVisible = ref(false);
@@ -2102,6 +2139,10 @@
           serverBaseUrl,
           editForm,
           shopEditForm,
+          scenarioFileInput,
+          exportScenarioConfig,
+          triggerScenarioImport,
+          handleScenarioFileImport,
           openScenarioModal,
           copyScenario,
           openShopModal,
