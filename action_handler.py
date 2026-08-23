@@ -811,26 +811,29 @@ class ActionHandler:
                                 chunk_skipped_or_failed = True
                                 break
                             try:
-                                # Playwright 选原生 <select> 下拉框 (支持传 value/label/text)
-                                curr_frame.select_option(selector, value=value)
+                                # 优先尝试 label/text 或 value 匹配
+                                curr_frame.select_option(selector, label=value)
                             except Exception:
-                                curr_frame.evaluate(f'''(args) => {{
-                                    let sel = args.sel;
-                                    let val = args.val;
-                                    let el = document.querySelector(sel);
-                                    if (el) {{
-                                        let found = false;
-                                        for (let opt of el.options) {{
-                                            if (opt.value === val || opt.text.trim() === val || opt.innerText.trim() === val) {{
-                                                el.value = opt.value;
-                                                found = true;
-                                                break;
+                                try:
+                                    curr_frame.select_option(selector, value=value)
+                                except Exception:
+                                    curr_frame.evaluate(f'''(args) => {{
+                                        let sel = args.sel;
+                                        let val = args.val;
+                                        let el = document.querySelector(sel);
+                                        if (el) {{
+                                            let found = false;
+                                            for (let opt of el.options) {{
+                                                if (opt.value === val || opt.text.trim() === val || opt.innerText.trim() === val) {{
+                                                    el.value = opt.value;
+                                                    found = true;
+                                                    break;
+                                                }}
                                             }}
+                                            if (!found) el.value = val;
+                                            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
                                         }}
-                                        if (!found) el.value = val;
-                                        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                                    }}
-                                }}''', {"sel": selector, "val": value})
+                                    }}''', {"sel": selector, "val": value})
                         elif act_kind in ("wait", "sleep"):
                             wait_ms = int(value) if (str(value).isdigit() and int(value) > 0) else 2000
                             logger.info(f"网页批量自动化：执行显式等待节点 ({wait_ms} ms)")
