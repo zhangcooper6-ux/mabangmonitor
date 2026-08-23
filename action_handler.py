@@ -561,6 +561,7 @@ class ActionHandler:
                     table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox'])"
 
                     chunk_skipped_or_failed = False
+                    checked_count = -1
 
                     for idx, step in enumerate(steps, start=1):
                         act_kind = step.get("action", "").lower()
@@ -842,7 +843,7 @@ class ActionHandler:
                         logger.info(f"网页批量自动化：第 {chunk_idx}/{total_chunk_count} 批次执行完成 (包含单号: {', '.join(chunk_order_keys)})")
 
                 browser.close()
-                if is_none_datasource and checked_count > 0:
+                if is_none_datasource and checked_count >= 0:
                     detail_msg = f"网页批量自动化纯任务处理完成 (无数据源触发 1 次任务，页面实际勾选并执行了 {checked_count} 条记录: {'; '.join(chunk_logs)})"
                 else:
                     detail_msg = f"网页批量自动化处理共 {len(rows)} 条订单 (分为 {total_chunk_count} 批次: {'; '.join(chunk_logs)})"
