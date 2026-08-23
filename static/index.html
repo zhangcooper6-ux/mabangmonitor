@@ -123,16 +123,16 @@
               <el-table-column label="标识主键列" width="100" prop="order_key_field" align="center"></el-table-column>
               <el-table-column label="推送模式" width="140" align="center">
                 <template #default="scope">
-                  <el-tag :type="scope.row.send_mode === 'single' ? 'info' : 'success'" size="small">
-                    {{ scope.row.send_mode === 'single' ? '🔔 单条逐笔' : '📊 Excel批量汇总' }}
+                  <el-tag :type="scope.row.data_source === 'none' ? 'info' : (scope.row.send_mode === 'single' ? 'info' : 'success')" size=\"small\">
+                    {{ scope.row.data_source === 'none' ? '⚡ 仅执行纯任务' : (scope.row.send_mode === 'single' ? '🔔 单条逐笔' : '📊 Excel批量汇总') }}
                   </el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="动作 (Actions)" min-width="200">
                 <template #default="scope">
                   <div class="flex flex-wrap gap-1">
-                    <el-tag v-for="(act, idx) in scope.row.actions" :key="idx" :type="act.type === 'feishu' ? 'success' : 'warning'" size="small">
-                      {{ act.type === 'feishu' ? '飞书提醒' : '调用API' }}: {{ act.title || act.url || '默认' }}
+                    <el-tag v-for="(act, idx) in scope.row.actions" :key="idx" :type="act.type === 'feishu' ? 'success' : (act.type === 'web_automation' || act.type === 'web' ? 'purple' : 'warning')" size="small">
+                      {{ act.type === 'feishu' ? '飞书提醒' : (act.type === 'web_automation' || act.type === 'web' ? '🤖 网页自动化' : '调用API') }}: {{ act.title || act.url || act.target_url || '默认' }}
                     </el-tag>
                   </div>
                 </template>
