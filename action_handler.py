@@ -802,6 +802,35 @@ class ActionHandler:
                                     }}
                                 }}''', selector)
                             page.wait_for_timeout(2000)
+                        elif act_kind in ("select", "select_option"):
+                            if not curr_frame:
+                                err_msg = f"❌ [元素缺失拦截] 第 {chunk_idx}/{total_chunk_count} 批次步骤{idx}(下拉选择) 目标元素 [{selector}] 未在主页面及任何Frame中找到，终止本批次操作(不标记防重)！"
+                                logger.error(err_msg)
+                                ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHUNK_{chunk_idx}", status="FAILED", action_type="element_not_found", detail=err_msg)
+                                chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}元素[{selector}]未找到已终止")
+                                chunk_skipped_or_failed = True
+                                break
+                            try:
+                                # Playwright 选原生 <select> 下拉框 (支持传 value/label/text)
+                                curr_frame.select_option(selector, value=value)
+                            except Exception:
+                                curr_frame.evaluate(f'''(args) => {{
+                                    let sel = args.sel;
+                                    let val = args.val;
+                                    let el = document.querySelector(sel);
+                                    if (el) {{
+                                        let found = false;
+                                        for (let opt of el.options) {{
+                                            if (opt.value === val || opt.text.trim() === val || opt.innerText.trim() === val) {{
+                                                el.value = opt.value;
+                                                found = true;
+                                                break;
+                                            }}
+                                        }}
+                                        if (!found) el.value = val;
+                                        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                                    }}
+                                }}''', {"sel": selector, "val": value})
                         elif act_kind in ("wait", "sleep"):
                             wait_ms = int(value) if (str(value).isdigit() and int(value) > 0) else 2000
                             logger.info(f"网页批量自动化：执行显式等待节点 ({wait_ms} ms)")

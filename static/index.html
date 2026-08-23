@@ -911,7 +911,7 @@
                   <el-option label="⏳ 等待 (wait)" value="wait"></el-option>
                 </el-select>
                 <el-input v-model="step.selector" size="small" placeholder="CSS选择器/ID，如: #btn-intercept 或 .submit-btn"></el-input>
-                <el-input v-if="step.action !== 'click'" v-model="step.value" size="small" placeholder="输入值(例: {订单号}、{换行订单号}、{逗号订单号} 或 2000)"></el-input>
+                <el-input v-if="step.action !== 'click'" v-model="step.value" size="small" placeholder="输入值/选项文本(如: 禁用、1、{订单号} 或 2000)"></el-input>
                 <div class="flex items-center space-x-1 pl-1">
                   <el-button type="info" link size="small" :disabled="sIdx === 0" title="上移" @click.stop="moveStepUp(act, sIdx)">⬆️</el-button>
                   <el-button type="info" link size="small" :disabled="sIdx === (act.steps ? act.steps.length - 1 : 0)" title="下移" @click.stop="moveStepDown(act, sIdx)">⬇️</el-button>
