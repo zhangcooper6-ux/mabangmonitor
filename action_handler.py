@@ -523,6 +523,7 @@ class ActionHandler:
                 failed_chunks_count = 0
 
                 for chunk_idx, chunk_rows in enumerate(chunks, start=1):
+                    first_row = chunk_rows[0] if chunk_rows else {}
                     # 1. 提取当前批次的所有订单标识（如果为无数据源模式则不传递换行/逗号单号）
                     if row_key := first_row.get("order_key"):
                         if str(row_key).startswith("TASK_"):
@@ -535,7 +536,6 @@ class ActionHandler:
                     batch_keys_newline = "\n".join(chunk_order_keys)
                     batch_keys_comma = ",".join(chunk_order_keys)
 
-                    first_row = chunk_rows[0]
                     context = {k: (v if v is not None else "") for k, v in first_row.items()}
                     shop_name = first_row.get("店铺名称") or first_row.get("shopName") or ""
                     mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
