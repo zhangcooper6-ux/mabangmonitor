@@ -749,6 +749,38 @@ class ActionHandler:
                                         if (el) el.click();
                                     }}''', selector)
                                 
+                                # 提取并导出页面上实际被勾选的表格记录数据（便于无数据源/网页自动化审计导出）
+                                try:
+                                    js_extract_checked_orders = '''(row_checkbox_sel) => {
+                                        const orders = [];
+                                        const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
+                                        cbs.forEach((cb, idx) => {
+                                            const tr = cb.closest('tr') || cb.closest('li');
+                                            if (tr) {
+                                                const tds = tr.querySelectorAll('td, div, span');
+                                                const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
+                                                // 从行文本中抽样提取关键字段（如订单号/交易号/批次号等）
+                                                const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                                orders.push({
+                                                     "序号": idx + 1,
+                                                     "提取时间": new Date().toLocaleString(),
+                                                     "关键单号": matchOrderNo ? matchOrderNo[0] : "",
+                                                     "页面行完整摘要": rowText.substring(0, 500)
+                                                 });
+                                            }
+                                        });
+                                        return orders;
+                                    }'''
+                                    extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                    if extracted_orders and len(extracted_orders) > 0:
+                                        from excel_exporter import ExcelExporter
+                                        export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
+                                        audit_excel_msg = f"已自动将页面实际勾选执行的 {len(extracted_orders)} 条记录导出并保存为 Excel 文件: {export_filename}"
+                                        logger.info(audit_excel_msg)
+                                        ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_EXPORT_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="excel_export", detail=audit_excel_msg)
+                                except Exception as ex_export:
+                                    logger.warning(f"页面勾选记录自动导出 Excel 发生轻微异常 (不影响自动化操作): {ex_export}")
+                                
                                 if is_search_btn:
                                     logger.info(f"网页批量自动化：点击确认搜索按钮 [{selector}]，强力触发搜索并等待 Ajax 渲染...")
                                     try:
