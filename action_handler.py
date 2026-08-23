@@ -524,12 +524,10 @@ class ActionHandler:
 
                 for chunk_idx, chunk_rows in enumerate(chunks, start=1):
                     first_row = chunk_rows[0] if chunk_rows else {}
+                    is_none_datasource = str(first_row.get("order_key") or "").startswith("TASK_")
                     # 1. 提取当前批次的所有订单标识（如果为无数据源模式则不传递换行/逗号单号）
-                    if row_key := first_row.get("order_key"):
-                        if str(row_key).startswith("TASK_"):
-                            chunk_order_keys = []
-                        else:
-                            chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
+                    if is_none_datasource:
+                        chunk_order_keys = []
                     else:
                         chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
                     
@@ -698,8 +696,8 @@ class ActionHandler:
                                     chunk_skipped_or_failed = True
                                     break
 
-                                # 安全比对 2：如果实际勾选数量 > 传入单号数
-                                if checked_count > target_count:
+                                # 安全比对 2：如果实际勾选数量 > 传入单号数 (无数据源模式下跳过此拦截)
+                                if (not is_none_datasource) and checked_count > target_count:
                                     err_detail = f"❌ [高危拦截] 第 {chunk_idx}/{total_chunk_count} 批次页面实际勾选条数({checked_count}) 大于系统提供单号数({target_count})！疑似全选勾到了页面其他未过滤订单！已拦截并终止本批次！"
                                     logger.error(err_detail)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="FAILED", action_type="check_all_audit", detail=err_detail)
@@ -707,8 +705,8 @@ class ActionHandler:
                                     chunk_skipped_or_failed = True
                                     break
 
-                                # 安全比对 3：如果实际勾选数量 < 传入单号数 (少选/少查情况粒度剔除)
-                                if checked_count < target_count:
+                                # 安全比对 3：如果实际勾选数量 < 传入单号数 (少选/少查情况粒度剔除，无数据源模式下跳过此比对)
+                                if (not is_none_datasource) and checked_count < target_count:
                                     warn_detail = f"⚠️ [少选警报] 第 {chunk_idx}/{total_chunk_count} 批次系统传入 {target_count} 条，但页面仅勾选到 {checked_count} 条 (少 {target_count - checked_count} 条)！"
                                     logger.warning(warn_detail)
                                     ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_CHECK_AUDIT_CHUNK_{chunk_idx}", status="WARNING", action_type="check_all_audit", detail=warn_detail)
