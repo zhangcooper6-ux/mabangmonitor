@@ -107,8 +107,8 @@
                 <template #default="scope">
                   <div class="text-xs">
                     <div class="flex items-center justify-center space-x-1">
-                      <el-tag size="small" :type="scope.row.data_source === 'api' ? 'primary' : (scope.row.data_source === 'manual' ? 'warning' : 'info')">
-                        {{ scope.row.data_source === 'api' ? '🌐 API' : (scope.row.data_source === 'manual' ? '✍️ 手动' : '🗄️ MySQL') }}
+                      <el-tag size="small" :type="scope.row.data_source === 'api' ? 'primary' : (scope.row.data_source === 'manual' ? 'warning' : (scope.row.data_source === 'none' ? 'danger' : 'info'))">
+                        {{ scope.row.data_source === 'api' ? '🌐 API' : (scope.row.data_source === 'manual' ? '✍️ 手动' : (scope.row.data_source === 'none' ? '⚡ 无数据源' : '🗄️ MySQL')) }}
                       </el-tag>
                       <el-tag v-if="scope.row.cron_expr" size="small" type="purple" class="font-mono" title="Cron 调度表达式">
                         ⏱️ {{ scope.row.cron_expr }}
