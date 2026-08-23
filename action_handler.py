@@ -563,10 +563,15 @@ class ActionHandler:
                     chunk_skipped_or_failed = False
                     checked_count = -1
 
+                    # 记录场景最后一步是否已成功触发导出，若步骤末尾是 wait 等非 click 步骤，则在循环结束后兜底导出 1 次
+                    has_exported_excel = False
+
                     for idx, step in enumerate(steps, start=1):
                         act_kind = step.get("action", "").lower()
                         selector = ActionHandler.safe_format(step.get("selector", ""), context)
                         value = ActionHandler.safe_format(step.get("value", ""), context)
+
+                        is_last_btn = (idx == len(steps))
 
                         # 全局跨 Frame/主页面三阶段深度查找探针 (提升缓冲超时到 8000ms 以容忍 Ajax 渲染)
                         def find_element_frame(sel, timeout_ms=8000):
@@ -750,36 +755,41 @@ class ActionHandler:
                                     }}''', selector)
                                 
                                 # 提取并导出页面上实际被勾选的表格记录数据（便于无数据源/网页自动化审计导出）
-                                try:
-                                    js_extract_checked_orders = '''(row_checkbox_sel) => {
-                                        const orders = [];
-                                        const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
-                                        cbs.forEach((cb, idx) => {
-                                            const tr = cb.closest('tr') || cb.closest('li');
-                                            if (tr) {
-                                                const tds = tr.querySelectorAll('td, div, span');
-                                                const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                                // 从行文本中抽样提取关键字段（如订单号/交易号/批次号等）
-                                                const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
-                                                orders.push({
-                                                     "序号": idx + 1,
-                                                     "提取时间": new Date().toLocaleString(),
-                                                     "关键单号": matchOrderNo ? matchOrderNo[0] : "",
-                                                     "页面行完整摘要": rowText.substring(0, 500)
-                                                 });
-                                            }
-                                        });
-                                        return orders;
-                                    }'''
-                                    extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
-                                    if extracted_orders and len(extracted_orders) > 0:
-                                        from excel_exporter import ExcelExporter
-                                        export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
-                                        audit_excel_msg = f"已自动将页面实际勾选执行的 {len(extracted_orders)} 条记录导出并保存为 Excel 文件: {export_filename}"
-                                        logger.info(audit_excel_msg)
-                                        ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_EXPORT_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="excel_export", detail=audit_excel_msg)
-                                except Exception as ex_export:
-                                    logger.warning(f"页面勾选记录自动导出 Excel 发生轻微异常 (不影响自动化操作): {ex_export}")
+                                # 排除点击搜索按钮时的触发导出，避免在筛选阶段提前导出未执行的勾选记录
+                                if not is_search_btn:
+                                    try:
+                                        js_extract_checked_orders = '''(row_checkbox_sel) => {
+                                            const orders = [];
+                                            const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
+                                            cbs.forEach((cb, idx) => {
+                                                const tr = cb.closest('tr') || cb.closest('li');
+                                                if (tr) {
+                                                    const tds = tr.querySelectorAll('td, div, span');
+                                                    const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
+                                                    // 从行文本中抽样提取关键字段（如订单号/交易号/批次号等）
+                                                    const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                                    orders.push({
+                                                         "序号": idx + 1,
+                                                         "提取时间": new Date().toLocaleString(),
+                                                         "关键单号": matchOrderNo ? matchOrderNo[0] : "",
+                                                         "页面行完整摘要": rowText.substring(0, 500)
+                                                     });
+                                                }
+                                            });
+                                            return orders;
+                                        }'''
+                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                        if extracted_orders and len(extracted_orders) > 0 and not has_exported_excel:
+                                            from excel_exporter import ExcelExporter
+                                            export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
+                                            sample_keys = [str(o.get("关键单号")) for o in extracted_orders if o.get("关键单号")]
+                                            keys_summary = ", ".join(sample_keys[:5]) + (f" 等共{len(extracted_orders)}条" if len(extracted_orders) > 5 else f" 共{len(extracted_orders)}条")
+                                            audit_excel_msg = f"已成功提取并执行 {len(extracted_orders)} 条页面记录 (关键单号: {keys_summary})。对应 Excel 导出明细文件路径: {export_url}"
+                                            logger.info(audit_excel_msg)
+                                            ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_EXPORT_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="excel_export", detail=audit_excel_msg)
+                                            has_exported_excel = True
+                                    except Exception as ex_export:
+                                        logger.warning(f"页面勾选记录自动导出 Excel 发生轻微异常 (不影响自动化操作): {ex_export}")
                                 
                                 if is_search_btn:
                                     logger.info(f"网页批量自动化：点击确认搜索按钮 [{selector}]，强力触发搜索并等待 Ajax 渲染...")
@@ -871,6 +881,39 @@ class ActionHandler:
                         for r in chunk_rows:
                             r["_web_batch_failed"] = True
                     else:
+                        # 兜底导出校验：若步骤序列末端为 wait 等非 click 节点，且先前未完成导出，则在此自动提现勾选导出一次
+                        if not has_exported_excel:
+                            try:
+                                js_extract_checked_orders = '''(row_checkbox_sel) => {
+                                    const orders = [];
+                                    const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
+                                    cbs.forEach((cb, idx) => {
+                                        const tr = cb.closest('tr') || cb.closest('li');
+                                        if (tr) {
+                                            const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
+                                            const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                            orders.push({
+                                                 "序号": idx + 1,
+                                                 "提取时间": new Date().toLocaleString(),
+                                                 "关键单号": matchOrderNo ? matchOrderNo[0] : "",
+                                                 "页面行完整摘要": rowText.substring(0, 500)
+                                             });
+                                        }
+                                    });
+                                    return orders;
+                                }'''
+                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                if extracted_orders and len(extracted_orders) > 0:
+                                    from excel_exporter import ExcelExporter
+                                    export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
+                                    sample_keys = [str(o.get("关键单号")) for o in extracted_orders if o.get("关键单号")]
+                                    keys_summary = ", ".join(sample_keys[:5]) + (f" 等共{len(extracted_orders)}条" if len(extracted_orders) > 5 else f" 共{len(extracted_orders)}条")
+                                    audit_excel_msg = f"已成功提取并执行 {len(extracted_orders)} 条页面记录 (关键单号: {keys_summary})。对应 Excel 导出明细文件路径: {export_url}"
+                                    logger.info(audit_excel_msg)
+                                    ActionHandler.log_execution(scenario_name=scenario_name, order_key=f"BATCH_EXPORT_AUDIT_CHUNK_{chunk_idx}", status="SUCCESS", action_type="excel_export", detail=audit_excel_msg)
+                            except Exception as ex_export_fallback:
+                                logger.warning(f"兜底提取导出 Excel 异常: {ex_export_fallback}")
+
                         chunk_logs.append(f"批次{chunk_idx}: 传入{len(chunk_rows)}条/成功执行完成")
                         logger.info(f"网页批量自动化：第 {chunk_idx}/{total_chunk_count} 批次执行完成 (包含单号: {', '.join(chunk_order_keys)})")
 
