@@ -219,7 +219,16 @@
                   <el-tag :type="s.row.status === 'SUCCESS' ? 'success' : (s.row.status === 'WARNING' ? 'warning' : 'danger')" size="small">{{ s.row.status }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="detail" label="执行结果详情" min-width="250"></el-table-column>
+              <el-table-column prop="detail" label="执行结果详情" min-width="250">
+                <template #default="s">
+                  <span>{{ s.row.detail }}</span>
+                  <div v-if="s.row.detail && s.row.detail.includes('/static/exports/')" class="mt-1">
+                    <a :href="extractExportUrl(s.row.detail)" target="_blank" class="text-xs text-blue-600 hover:text-blue-800 underline font-semibold inline-flex items-center gap-1">
+                      📥 点击直接下载并查看 Excel 提取明细文件
+                    </a>
+                  </div>
+                </template>
+              </el-table-column>
             </el-table>
           </el-tab-pane>
 
@@ -1075,6 +1084,12 @@
         const waterLevelFilterScenario = ref('');
         const waterLevelFilterAlerted = ref(null);
         const waterLevelSearchKey = ref('');
+
+        const extractExportUrl = (detail) => {
+          if (!detail) return '';
+          const match = detail.match(/\/static\/exports\/[^\s\)]+/);
+          return match ? match[0] : '';
+        };
 
         const fetchWaterLevelStates = async () => {
           try {
@@ -2067,6 +2082,7 @@
         });
 
         return {
+          extractExportUrl,
           activeTab,
           scenarios,
           shopMappings,
