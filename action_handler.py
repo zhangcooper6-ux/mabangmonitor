@@ -640,13 +640,8 @@ class ActionHandler:
                             is_not_input = not any(inp in selector.lower() for inp in ("textarea", "input[type='text']", "input[type='search']"))
                             is_search_btn = is_button_tag and is_not_input and any(k in selector.lower() for k in ("search", "find", "query", "submit", "primary"))
                             
-                            is_check_all_step = (
-                                (act_kind == "check_all") or
-                                (check_all_selector and selector == check_all_selector) or
-                                ("check-all" in selector.lower()) or
-                                ("order-common" in selector.lower() and "input" in selector.lower()) or
-                                ("th" in selector.lower() and "checkbox" in selector.lower())
-                            )
+                            is_check_all_step = (act_kind == "check_all")
+
                             
                             if is_check_all_step:
                                 target_count = len(chunk_rows)
