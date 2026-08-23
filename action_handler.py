@@ -523,8 +523,15 @@ class ActionHandler:
                 failed_chunks_count = 0
 
                 for chunk_idx, chunk_rows in enumerate(chunks, start=1):
-                    # 1. 提取当前批次的所有订单标识
-                    chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
+                    # 1. 提取当前批次的所有订单标识（如果为无数据源模式则不传递换行/逗号单号）
+                    if row_key := first_row.get("order_key"):
+                        if str(row_key).startswith("TASK_"):
+                            chunk_order_keys = []
+                        else:
+                            chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
+                    else:
+                        chunk_order_keys = [str(r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]) for r in chunk_rows]
+                    
                     batch_keys_newline = "\n".join(chunk_order_keys)
                     batch_keys_comma = ",".join(chunk_order_keys)
 

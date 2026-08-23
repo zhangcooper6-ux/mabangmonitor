@@ -610,10 +610,11 @@
           </div>
         </el-form-item>
 
-        <el-form-item v-if="editForm.data_source === 'api'" label="防重/解锁机制">
+        <el-form-item label="防重/解锁机制">
           <el-radio-group v-model="editForm.dedup_mode">
-            <el-radio label="water_level">🔄 动态水位解锁机制 (跌破阈值告警锁死，回升补货自动解锁复位，推荐库存场景)</el-radio>
+            <el-radio v-if="editForm.data_source === 'api'" label="water_level">🔄 动态水位解锁机制 (跌破阈值告警锁死，回升自动解锁，推荐库存场景)</el-radio>
             <el-radio label="standard">🛑 常规静态防重机制 (按单号/复合Key永久防重，触发一次后不再重复告警)</el-radio>
+            <el-radio label="none">⚡ 不使用防重 (纯定时触发无数据源/纯自动化任务，不记录防重文件)</el-radio>
           </el-radio-group>
         </el-form-item>
 
@@ -641,6 +642,7 @@
             <el-radio label="mysql">🗄️ MySQL 数据库查询</el-radio>
             <el-radio label="api">🌐 HTTP 接口查询 (API)</el-radio>
             <el-radio label="manual">✍️ 手动粘贴单号</el-radio>
+            <el-radio label="none">⚡ 无数据源 (仅定时纯任务/纯网页自动化)</el-radio>
           </el-radio-group>
         </el-form-item>
 
