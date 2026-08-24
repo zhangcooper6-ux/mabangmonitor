@@ -233,8 +233,8 @@ class OrderMonitorEngine:
         dedup_mode = scenario.get("dedup_mode", "water_level")
         is_stock_scenario = (dedup_mode == "water_level") or any("stockSku" in r or "stock_key" in r for r in rows)
         if is_stock_scenario and dedup_mode != "standard":
-            import sqlite3
-            conn = sqlite3.connect('d:/mabangmonitor/monitor_app.db')
+            from app_db import get_db
+            conn = get_db()
             cursor = conn.cursor()
             
             # 读取设置的水位阈值限制与指定目标仓库列表
