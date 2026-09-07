@@ -494,12 +494,12 @@ class ActionHandler:
             chunks = [rows]
 
         # 登录配置项
-        login_url = action_cfg.get("login_url", "").strip()
-        username = action_cfg.get("login_username", "") or action_cfg.get("username", "")
-        password = action_cfg.get("login_password", "") or action_cfg.get("password", "")
-        username_selector = action_cfg.get("username_selector", "#username")
-        password_selector = action_cfg.get("password_selector", "#password")
-        submit_selector = action_cfg.get("submit_selector", "button[type='submit']")
+        login_url = str(action_cfg.get("login_url", "") or "").strip()
+        username = str(action_cfg.get("login_username", "") or action_cfg.get("username", "") or "").strip()
+        password = str(action_cfg.get("login_password", "") or action_cfg.get("password", "") or "").strip()
+        username_selector = str(action_cfg.get("username_selector", "#username") or "#username").strip()
+        password_selector = str(action_cfg.get("password_selector", "#password") or "#password").strip()
+        submit_selector = str(action_cfg.get("submit_selector", "button[type='submit']") or "button[type='submit']").strip()
 
         try:
             from playwright.sync_api import sync_playwright
@@ -549,11 +549,14 @@ class ActionHandler:
                     page.goto(final_url, wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(3000)
 
-                    target_frame = page
-                    for f in page.frames:
-                        if f.name == "iframeContent" or "private-amz" in f.url:
-                            target_frame = f
-                            break
+                    # 动态探测并自动切换到正确的 iframe 框架
+                    def get_active_target_frame():
+                        for f in page.frames:
+                            if f.name == "iframeContent" or "private-amz" in f.url:
+                                return f
+                        return page
+
+                    target_frame = get_active_target_frame()
 
                     check_all_selector = (action_cfg.get("check_all_selector") or "").strip() or "input[type='checkbox'].check-all, .table-header input[type='checkbox']"
                     row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip() or "tbody tr input[type='checkbox']"
@@ -576,16 +579,27 @@ class ActionHandler:
                         # 全局跨 Frame/主页面三阶段深度查找探针 (提升缓冲超时到 8000ms 以容忍 Ajax 渲染)
                         def find_element_frame(sel, timeout_ms=8000):
                             if not sel or not sel.strip():
-                                return target_frame
+                                return get_active_target_frame()
                             
                             # 1. 构造去重后的页面与框架优先级列表
-                            raw_frames = [target_frame, page] + list(page.frames)
+                            raw_frames = [get_active_target_frame(), page] + list(page.frames)
                             all_frames = []
                             for f in raw_frames:
                                 if f not in all_frames:
                                     all_frames.append(f)
                                     
-                            # 第一阶段：极速检测 DOM 中已有的元素
+                            # 第一阶段：极速检测 DOM 中是否有可见元素 (优先匹配可见节点，防止同名隐藏节点干扰)
+                            for f in all_frames:
+                                try:
+                                    if f.evaluate(f'''(s) => {{
+                                        const els = Array.from(document.querySelectorAll(s));
+                                        return els.some(el => el.offsetWidth > 0 && el.offsetHeight > 0 && window.getComputedStyle(el).visibility !== 'hidden');
+                                    }}''', sel):
+                                        return f
+                                except Exception:
+                                    pass
+
+                            # 第一阶段降级：检测 DOM 中是否存在该元素
                             for f in all_frames:
                                 try:
                                     if f.evaluate(f'''(s) => !!document.querySelector(s)''', sel):
@@ -605,7 +619,7 @@ class ActionHandler:
 
                         logger.info(f"网页批量自动化：正在执行步骤 {idx}/{len(steps)} -> 动作: [{act_kind}], 选择器: [{selector}]")
                         
-                        curr_frame = find_element_frame(selector) if selector else target_frame
+                        curr_frame = find_element_frame(selector) if selector else get_active_target_frame()
                         if curr_frame:
                             target_frame = curr_frame  # 自动同步最新的有效上下文
 
@@ -830,11 +844,16 @@ class ActionHandler:
                             try:
                                 curr_frame.dblclick(selector, timeout=5000)
                             except Exception:
+                                # 若原生 dblclick 拦截或失败，使用精准派发事件 & click 补救触发弹窗
                                 curr_frame.evaluate(f'''(sel) => {{
-                                    let el = document.querySelector(sel);
+                                    let els = Array.from(document.querySelectorAll(sel));
+                                    let el = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0) || els[0];
                                     if (el) {{
                                         let evt = new MouseEvent('dblclick', {{ bubbles: true, cancelable: true, view: window }});
                                         el.dispatchEvent(evt);
+                                        if (window.$) {{
+                                            $(el).trigger('dblclick');
+                                        }}
                                     }}
                                 }}''', selector)
                             page.wait_for_timeout(2000)
