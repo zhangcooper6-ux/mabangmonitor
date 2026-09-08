@@ -742,6 +742,123 @@ def remove_dedup_item(payload: Dict[str, str]):
     else:
         return {"status": "error", "message": "目标防重记录不存在或已被删除"}
 
+@app.post("/api/dedup/archive-clean")
+def archive_and_clean_dedup(payload: Dict[str, Any]):
+    """
+    归档并清理指定天数以上的历史防重记录
+    """
+    days = int(payload.get("days", 60))
+    scenario_name = str(payload.get("scenario_name", "")).strip()
+    if days < 1:
+        raise HTTPException(status_code=400, detail="清理天数必须大于等于 1 天")
+
+    res = engine.dedup_manager.archive_and_clean_older_than(days=days, scenario_name=scenario_name)
+    return {
+        "status": "ok",
+        "message": f"成功归档并清理 {res['archived_count']} 条防重记录（超过 {days} 天，已归档至历史库）",
+        "data": res
+    }
+
+@app.get("/api/dedup/archived/records")
+def get_archived_dedup_records(scenario_name: str = "", search_key: str = "", page: int = 1, page_size: int = 50):
+    """
+    分页查询已归档的历史防重记录
+    """
+    conn = get_db()
+    cursor = conn.cursor()
+
+    where_clauses = ["1=1"]
+    params = []
+
+    if scenario_name:
+        where_clauses.append("scenario_name = ?")
+        params.append(scenario_name)
+
+    if search_key:
+        import re
+        tokens = [t.strip() for t in re.split(r'[\n,\s;，；]+', search_key) if t.strip()]
+        if tokens:
+            sub_clauses = []
+            for t in tokens:
+                sub_clauses.append("(order_key LIKE ? OR shop_name LIKE ? OR user_name LIKE ?)")
+                term = f"%{t}%"
+                params.extend([term, term, term])
+            where_clauses.append("(" + " OR ".join(sub_clauses) + ")")
+
+    where_sql = " AND ".join(where_clauses)
+
+    # 查总数
+    cursor.execute(f"SELECT COUNT(*) FROM archived_dedup_records WHERE {where_sql}", tuple(params))
+    total = cursor.fetchone()[0]
+
+    # 分页查数据
+    limit = max(1, page_size)
+    offset = (max(1, page) - 1) * limit
+    cursor.execute(
+        f"SELECT * FROM archived_dedup_records WHERE {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
+        tuple(params + [limit, offset])
+    )
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": limit,
+        "items": rows
+    }
+
+@app.get("/api/dedup/archived/export")
+def export_archived_dedup_records(scenario_name: str = "", search_key: str = ""):
+    from excel_exporter import ExcelExporter
+    conn = get_db()
+    cursor = conn.cursor()
+
+    where_clauses = ["1=1"]
+    params = []
+
+    if scenario_name:
+        where_clauses.append("scenario_name = ?")
+        params.append(scenario_name)
+
+    if search_key:
+        import re
+        tokens = [t.strip() for t in re.split(r'[\n,\s;，；]+', search_key) if t.strip()]
+        if tokens:
+            sub_clauses = []
+            for t in tokens:
+                sub_clauses.append("(order_key LIKE ? OR shop_name LIKE ? OR user_name LIKE ?)")
+                term = f"%{t}%"
+                params.extend([term, term, term])
+            where_clauses.append("(" + " OR ".join(sub_clauses) + ")")
+
+    where_sql = " AND ".join(where_clauses)
+    cursor.execute(f"SELECT * FROM archived_dedup_records WHERE {where_sql} ORDER BY id DESC LIMIT 20000", tuple(params))
+    rows_data = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+
+    if not rows_data:
+        raise HTTPException(status_code=400, detail="暂无符合条件的历史归档记录可导出")
+
+    export_rows = []
+    for r in rows_data:
+        export_rows.append({
+            "场景名称": r.get("scenario_name", "-"),
+            "订单标识(单号)": r.get("order_key", "-"),
+            "店铺名称": r.get("shop_name", "-"),
+            "责任人": r.get("user_name", "-"),
+            "订单创建时间": r.get("order_created_at", "-"),
+            "写入防重时间": r.get("record_time", "-"),
+            "归档时间": r.get("archived_at", "-")
+        })
+
+    target_name = scenario_name if scenario_name else "全部场景"
+    file_path, rel_url = ExcelExporter.generate_excel(f"历史归档防重记录_{target_name}", export_rows)
+    if not rel_url:
+        raise HTTPException(status_code=500, detail="生成 Excel 文件失败")
+
+    return {"status": "ok", "download_url": rel_url, "total": len(export_rows)}
+
 # ----------------- 水位追踪表状态查询与管理 API -----------------
 
 @app.get("/api/stock-water-level/states")

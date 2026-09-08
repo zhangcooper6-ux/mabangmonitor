@@ -151,6 +151,22 @@ def init_db():
     if "status" not in cols:
         cursor.execute("ALTER TABLE physical_warehouse_mappings ADD COLUMN status INTEGER DEFAULT 1")
 
+    # 7. 历史防重归档记录表
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS archived_dedup_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scenario_name TEXT NOT NULL,
+        order_key TEXT NOT NULL,
+        shop_name TEXT DEFAULT '',
+        user_name TEXT DEFAULT '',
+        order_created_at TEXT DEFAULT '',
+        record_time TEXT DEFAULT '',
+        archived_at DATETIME DEFAULT (datetime('now', 'localtime'))
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_archived_dedup_scenario ON archived_dedup_records(scenario_name)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_archived_dedup_order_key ON archived_dedup_records(order_key)")
+
     # 初始默认 MySQL 配置
     default_mysql = {
         "host": "127.0.0.1",

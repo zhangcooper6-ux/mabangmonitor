@@ -239,14 +239,20 @@
                 <el-select v-model="dedupFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48">
                   <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
                 </el-select>
-                <el-input v-model="dedupSearchKey" placeholder="搜索单号/店铺/责任人 (双击打开多行粘贴框)..." size="small" clearable class="w-80" @dblclick="openBatchSearchModal"></el-input>
+                <el-input v-model="dedupSearchKey" placeholder="搜索单号/店铺/责任人 (双击打开多行粘贴框)..." size="small" clearable class="w-72" @dblclick="openBatchSearchModal" @input="dedupCurrentPage = 1"></el-input>
                 <el-button type="primary" size="small" plain icon="Search" @click="openBatchSearchModal">多行批量搜索</el-button>
                 <el-button v-if="dedupFilterScenario" type="warning" size="small" plain @click="clearScenarioDedup">清空当前场景防重</el-button>
-                <span class="text-xs text-gray-500 font-medium pl-2">显示 {{ filteredDedupItems.length }} / {{ dedupCount }} 条记录</span>
+                <span class="text-xs text-gray-500 font-medium pl-2">筛选出 {{ filteredDedupItems.length }} / 总计 {{ dedupCount }} 条记录</span>
               </div>
               <div class="space-x-2 flex items-center">
                 <el-button v-if="selectedDedupRows.length" type="danger" size="small" icon="Delete" @click="batchDeleteDedup">
                   批量删除选中 (已选 {{ selectedDedupRows.length }} 条)
+                </el-button>
+                <el-button type="warning" size="small" icon="FolderDelete" plain @click="openArchiveCleanModal">
+                  📦 历史归档清理
+                </el-button>
+                <el-button type="info" size="small" icon="Document" plain @click="openArchivedModal">
+                  🗄️ 查看归档历史库
                 </el-button>
                 <el-button type="success" size="small" icon="Download" plain @click="exportDedupRecords">导出 Excel</el-button>
                 <el-button type="primary" size="small" icon="Plus" @click="openAddDedupModal">批量添加防重</el-button>
@@ -255,7 +261,7 @@
               </div>
             </div>
 
-            <el-table :data="filteredDedupItems" border stripe class="w-full" max-height="500" @selection-change="handleDedupSelectionChange" :default-sort="{ prop: 'record_time', order: 'descending' }">
+            <el-table :data="paginatedDedupItems" border stripe class="w-full" max-height="500" @selection-change="handleDedupSelectionChange" :default-sort="{ prop: 'record_time', order: 'descending' }">
               <el-table-column type="selection" width="50" align="center"></el-table-column>
               <el-table-column prop="scenario_name" label="场景名称" width="200" sortable>
                 <template #default="scope">
@@ -294,6 +300,22 @@
                 </template>
               </el-table-column>
             </el-table>
+
+            <!-- 前端分页控件 -->
+            <div class="flex justify-between items-center py-3 px-2 bg-gray-50 border-t">
+              <div class="text-xs text-gray-500">
+                当前第 {{ dedupCurrentPage }} / {{ Math.ceil(filteredDedupItems.length / dedupPageSize) || 1 }} 页
+              </div>
+              <el-pagination
+                v-model:current-page="dedupCurrentPage"
+                v-model:page-size="dedupPageSize"
+                :page-sizes="[20, 50, 100, 200, 500]"
+                :total="filteredDedupItems.length"
+                layout="total, sizes, prev, pager, next, jumper"
+                size="small"
+                background>
+              </el-pagination>
+            </div>
           </el-tab-pane>
 
           <!-- Tab 5: 库存水位锁状态追踪表 -->
@@ -1059,6 +1081,108 @@
       </template>
     </el-dialog>
 
+    <!-- 历史防重归档清理 Modal -->
+    <el-dialog v-model="archiveCleanModalVisible" title="📦 历史防重记录归档与清理" width="500px">
+      <div class="space-y-4">
+        <div class="text-sm text-gray-600 bg-amber-50 p-3 rounded border border-amber-200">
+          💡 说明：系统将检索超出指定天数的防重单号，将其<strong>安全移动到历史归档库</strong>，并从当前活跃比对缓存中释放，大幅提升监控页面打开和比对速度。
+        </div>
+        <el-form label-width="110px">
+          <el-form-item label="归档范围">
+            <el-select v-model="archiveCleanScenario" placeholder="全部场景" class="w-full" clearable>
+              <el-option label="-- 全部场景 --" value=""></el-option>
+              <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="归档保留天数">
+            <el-input-number v-model="archiveCleanDays" :min="1" :max="365" class="w-full"></el-input-number>
+            <div class="text-xs text-gray-400 mt-1">例如：设置 60 天，则写入时间在 60 天之前的防重单号将被归档。</div>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="archiveCleanModalVisible = false">取消</el-button>
+        <el-button type="warning" :loading="archivingLoading" @click="submitArchiveClean">开始归档清理</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 历史归档库查看 Modal -->
+    <el-dialog v-model="archivedModalVisible" title="🗄️ 历史防重归档库" width="90%" top="5vh">
+      <div class="space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-2 bg-gray-50 p-3 rounded border">
+          <div class="flex items-center space-x-2">
+            <el-select v-model="archivedFilterScenario" placeholder="按场景筛选" size="small" clearable class="w-48" @change="fetchArchivedRecords">
+              <el-option v-for="sc in scenarios" :key="sc.id" :label="sc.name" :value="sc.name"></el-option>
+            </el-select>
+            <el-input v-model="archivedSearchKey" placeholder="搜索单号 / 店铺 / 责任人..." size="small" clearable class="w-64" @keyup.enter="fetchArchivedRecords"></el-input>
+            <el-button type="primary" size="small" plain icon="Search" @click="fetchArchivedRecords">搜索查询</el-button>
+            <span class="text-xs text-gray-500 font-medium pl-2">已归档总数: {{ archivedTotal }} 条</span>
+          </div>
+          <div class="space-x-2 flex items-center">
+            <el-button type="success" size="small" icon="Download" plain @click="exportArchivedRecords">导出归档记录 Excel</el-button>
+            <el-button type="info" size="small" plain @click="fetchArchivedRecords">刷新列表</el-button>
+          </div>
+        </div>
+
+        <el-table :data="archivedItems" border stripe class="w-full" max-height="460" v-loading="archivedLoading">
+          <el-table-column prop="id" label="ID" width="70" align="center"></el-table-column>
+          <el-table-column prop="scenario_name" label="场景名称" width="200">
+            <template #default="scope">
+              <span class="font-semibold text-gray-700">{{ scope.row.scenario_name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="order_key" label="订单标识 (单号)" min-width="180">
+            <template #default="scope">
+              <code class="bg-gray-100 px-2 py-1 rounded text-purple-700 font-mono text-xs">{{ scope.row.order_key }}</code>
+            </template>
+          </el-table-column>
+          <el-table-column prop="shop_name" label="店铺名称" width="180">
+            <template #default="scope">
+              <span class="text-gray-800">{{ scope.row.shop_name || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="user_name" label="责任人" width="120" align="center">
+            <template #default="scope">
+              <el-tag size="small" type="info">{{ scope.row.user_name || '-' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="order_created_at" label="订单创建时间" width="160" align="center">
+            <template #default="scope">
+              <span class="text-xs font-mono text-gray-500">{{ scope.row.order_created_at || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="record_time" label="原防重写入时间" width="160" align="center">
+            <template #default="scope">
+              <span class="text-xs font-mono text-blue-600">{{ scope.row.record_time || '-' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="archived_at" label="归档入库时间" width="160" align="center">
+            <template #default="scope">
+              <span class="text-xs font-mono text-gray-600">{{ scope.row.archived_at || '-' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="flex justify-between items-center py-2 px-2 bg-gray-50 border-t">
+          <div class="text-xs text-gray-500">当前第 {{ archivedPage }} / {{ Math.ceil(archivedTotal / archivedPageSize) || 1 }} 页</div>
+          <el-pagination
+            v-model:current-page="archivedPage"
+            v-model:page-size="archivedPageSize"
+            :page-sizes="[20, 50, 100, 200]"
+            :total="archivedTotal"
+            layout="total, sizes, prev, pager, next, jumper"
+            size="small"
+            @current-change="fetchArchivedRecords"
+            @size-change="fetchArchivedRecords"
+            background>
+          </el-pagination>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="archivedModalVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 
   <script>
@@ -1079,6 +1203,23 @@
         const dedupFilterScenario = ref('');
         const dedupSearchKey = ref('');
         const selectedDedupRows = ref([]);
+        const dedupCurrentPage = ref(1);
+        const dedupPageSize = ref(50);
+
+        // 历史防重归档与清理状态
+        const archiveCleanModalVisible = ref(false);
+        const archiveCleanScenario = ref('');
+        const archiveCleanDays = ref(60);
+        const archivingLoading = ref(false);
+
+        const archivedModalVisible = ref(false);
+        const archivedLoading = ref(false);
+        const archivedItems = ref([]);
+        const archivedTotal = ref(0);
+        const archivedPage = ref(1);
+        const archivedPageSize = ref(50);
+        const archivedFilterScenario = ref('');
+        const archivedSearchKey = ref('');
 
         const waterLevelItems = ref([]);
         const waterLevelFilterScenario = ref('');
@@ -1412,6 +1553,83 @@
             return matchScenario && matchKey;
           });
         });
+
+        // 前端切片分页数据，避免一次性渲染几千行 DOM 卡死页面
+        const paginatedDedupItems = computed(() => {
+          const start = (dedupCurrentPage.value - 1) * dedupPageSize.value;
+          const end = start + dedupPageSize.value;
+          return filteredDedupItems.value.slice(start, end);
+        });
+
+        const openArchiveCleanModal = () => {
+          archiveCleanScenario.value = dedupFilterScenario.value || '';
+          archiveCleanDays.value = 60;
+          archiveCleanModalVisible.value = true;
+        };
+
+        const submitArchiveClean = async () => {
+          if (archiveCleanDays.value < 1) {
+            ElementPlus.ElMessage.warning('天数必须大于等于 1 天');
+            return;
+          }
+          archivingLoading.value = true;
+          try {
+            const res = await axios.post('/api/dedup/archive-clean', {
+              days: archiveCleanDays.value,
+              scenario_name: archiveCleanScenario.value
+            });
+            ElementPlus.ElMessage.success(res.data.message || '归档清理完成');
+            archiveCleanModalVisible.value = false;
+            fetchDedup();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '归档清理失败');
+          } finally {
+            archivingLoading.value = false;
+          }
+        };
+
+        const openArchivedModal = () => {
+          archivedFilterScenario.value = dedupFilterScenario.value || '';
+          archivedSearchKey.value = '';
+          archivedPage.value = 1;
+          archivedModalVisible.value = true;
+          fetchArchivedRecords();
+        };
+
+        const fetchArchivedRecords = async () => {
+          archivedLoading.value = true;
+          try {
+            const params = {
+              scenario_name: archivedFilterScenario.value || '',
+              search_key: archivedSearchKey.value || '',
+              page: archivedPage.value,
+              page_size: archivedPageSize.value
+            };
+            const res = await axios.get('/api/dedup/archived/records', { params });
+            archivedItems.value = res.data.items || [];
+            archivedTotal.value = res.data.total || 0;
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '获取归档记录失败');
+          } finally {
+            archivedLoading.value = false;
+          }
+        };
+
+        const exportArchivedRecords = async () => {
+          try {
+            const params = {
+              scenario_name: archivedFilterScenario.value || '',
+              search_key: archivedSearchKey.value || ''
+            };
+            const res = await axios.get('/api/dedup/archived/export', { params });
+            if (res.data && res.data.download_url) {
+              window.open(res.data.download_url, '_blank');
+              ElementPlus.ElMessage.success(`导出成功，共 ${res.data.total} 条历史归档记录`);
+            }
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '导出归档记录失败');
+          }
+        };
 
         const exportScenarioConfig = (row) => {
           window.open(`/api/scenarios/${row.id}/export`, '_blank');
@@ -2126,6 +2344,26 @@
           dedupCount,
           dedupItems,
           selectedDedupRows,
+          dedupCurrentPage,
+          dedupPageSize,
+          paginatedDedupItems,
+          archiveCleanModalVisible,
+          archiveCleanScenario,
+          archiveCleanDays,
+          archivingLoading,
+          openArchiveCleanModal,
+          submitArchiveClean,
+          archivedModalVisible,
+          archivedLoading,
+          archivedItems,
+          archivedTotal,
+          archivedPage,
+          archivedPageSize,
+          archivedFilterScenario,
+          archivedSearchKey,
+          openArchivedModal,
+          fetchArchivedRecords,
+          exportArchivedRecords,
           handleDedupSelectionChange,
           batchDeleteDedup,
           scenarioModalVisible,
