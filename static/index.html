@@ -4,13 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>订单异常与状态监控平台</title>
-  <!-- 引入 CDN libraries -->
-  <link rel="stylesheet" href="https://unpkg.com/element-plus@2.4.4/dist/index.css" />
-  <script src="https://unpkg.com/vue@3.3.4/dist/vue.global.prod.js"></script>
-  <script src="https://unpkg.com/element-plus@2.4.4/dist/index.full.min.js"></script>
-  <script src="https://unpkg.com/axios@1.6.2/dist/axios.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 本地静态库（极速秒开、内网离线可用） -->
+  <link rel="stylesheet" href="/static/element-plus.css" />
+  <script src="/static/vue.global.prod.js"></script>
+  <script src="/static/element-plus.full.min.js"></script>
+  <script src="/static/element-plus-icons-vue.iife.min.js"></script>
+  <script src="/static/axios.min.js"></script>
+  <script src="/static/xlsx.full.min.js"></script>
+  <script src="/static/tailwind.min.js"></script>
   <style>
     html { font-size: 14px; }
     body { background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
@@ -1188,7 +1189,7 @@
   <script>
     const { createApp, ref, computed, onMounted } = Vue;
 
-    createApp({
+    const app = createApp({
       setup() {
         const activeTab = ref('scenarios');
         const scenarios = ref([]);
@@ -2437,7 +2438,15 @@
           fetchDedup
         };
       }
-    }).use(ElementPlus).mount('#app');
+    });
+
+    if (window.ElementPlusIconsVue) {
+      for (const [key, component] of Object.entries(window.ElementPlusIconsVue)) {
+        app.component(key, component);
+      }
+    }
+
+    app.use(ElementPlus).mount('#app');
   </script>
 </body>
 </html>
