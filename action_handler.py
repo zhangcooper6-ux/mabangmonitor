@@ -559,9 +559,13 @@ class ActionHandler:
                     target_frame = get_active_target_frame()
 
                     check_all_selector = (action_cfg.get("check_all_selector") or "").strip() or "input[type='checkbox'].check-all, .table-header input[type='checkbox']"
-                    row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip() or "tbody tr input[type='checkbox']"
+                    
+                    # 智能自适应行勾选框选择器：不仅支持 tbody tr，还向下兼容 ul li / .list-item / table tr 以及常见 ERP 单选框
+                    user_row_cb = (action_cfg.get("row_checkbox_selector") or "").strip()
+                    row_checkbox_selector = user_row_cb if user_row_cb else "tbody tr input[type='checkbox'], ul li input[type='checkbox'], .list-group-item input[type='checkbox'], .table-bordered tr input[type='checkbox'], input[name='orderId[]'], input[name='checkIds[]']"
+                    
                     # 默认只统计包含 checkbox 的真正订单行 (避免马帮等 ERP 拆分商品明细导致 1 条订单占 2 个 <tr> 算成双倍行数)
-                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox'])"
+                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox']), ul li:has(input[type='checkbox'])"
 
                     chunk_skipped_or_failed = False
                     checked_count = -1
@@ -776,12 +780,12 @@ class ActionHandler:
                                             const orders = [];
                                             const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
                                             cbs.forEach((cb, idx) => {
-                                                const tr = cb.closest('tr') || cb.closest('li');
+                                                const tr = cb.closest('tr') || cb.closest('li') || cb.closest('.list-group-item') || cb.parentElement;
                                                 if (tr) {
                                                     const tds = tr.querySelectorAll('td, div, span');
                                                     const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
                                                     // 从行文本中抽样提取关键字段（如订单号/交易号/批次号等）
-                                                    const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                                    const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/) || rowText.match(/\\b[A-Za-z0-9_-]{10,30}\\b/);
                                                     orders.push({
                                                          "序号": idx + 1,
                                                          "提取时间": new Date().toLocaleString(),
@@ -792,7 +796,11 @@ class ActionHandler:
                                             });
                                             return orders;
                                         }'''
-                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                        eval_frame = get_active_target_frame()
+                                        extracted_orders = eval_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                        if (not extracted_orders or len(extracted_orders) == 0) and curr_frame != eval_frame:
+                                            extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                        
                                         if extracted_orders and len(extracted_orders) > 0 and not has_exported_excel:
                                             from excel_exporter import ExcelExporter
                                             export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
@@ -907,10 +915,11 @@ class ActionHandler:
                                     const orders = [];
                                     const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
                                     cbs.forEach((cb, idx) => {
-                                        const tr = cb.closest('tr') || cb.closest('li');
+                                        const tr = cb.closest('tr') || cb.closest('li') || cb.closest('.list-group-item') || cb.parentElement;
                                         if (tr) {
+                                            const tds = tr.querySelectorAll('td, div, span');
                                             const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                            const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                            const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/) || rowText.match(/\\b[A-Za-z0-9_-]{10,30}\\b/);
                                             orders.push({
                                                  "序号": idx + 1,
                                                  "提取时间": new Date().toLocaleString(),
@@ -921,7 +930,11 @@ class ActionHandler:
                                     });
                                     return orders;
                                 }'''
-                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                eval_frame = get_active_target_frame()
+                                extracted_orders = eval_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                if (not extracted_orders or len(extracted_orders) == 0) and target_frame != eval_frame:
+                                    extracted_orders = target_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+
                                 if extracted_orders and len(extracted_orders) > 0:
                                     from excel_exporter import ExcelExporter
                                     export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
