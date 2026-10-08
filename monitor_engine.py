@@ -214,7 +214,8 @@ class OrderMonitorEngine:
                 sql = scenario.get("sql_text") or scenario.get("sql")
                 if not sql:
                     raise Exception("MySQL 场景未配置有效的 SQL 语句")
-                rows = DBManager.fetch_all(sql)
+                ds_id = scenario.get("datasource_id")
+                rows = DBManager.fetch_all(sql, datasource_id=ds_id)
         except Exception as e:
             logger.error(f"场景 [{name}] 拉取数据失败: {e}")
             return {"scenario": name, "total": 0, "processed": 0, "status": "ERROR", "message": str(e)}

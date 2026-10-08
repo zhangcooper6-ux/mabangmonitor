@@ -34,6 +34,18 @@ class MySQLConfigModel(BaseModel):
     database: str
     charset: str = "utf8mb4"
 
+class MySQLDatasourceModel(BaseModel):
+    id: Optional[int] = None
+    name: str
+    host: str
+    port: int = 3306
+    user: str
+    password: str
+    database: str
+    charset: str = "utf8mb4"
+    is_default: Optional[int] = 0
+    remark: Optional[str] = ""
+
 class ScenarioModel(BaseModel):
     id: Optional[int] = None
     name: str
@@ -47,6 +59,7 @@ class ScenarioModel(BaseModel):
     dedup_mode: Optional[str] = "water_level"
     actions: List[Dict[str, Any]]
     data_source: str = "mysql"
+    datasource_id: Optional[int] = 0
     api_config_json: Optional[str] = ""
     manual_orders_text: Optional[str] = ""
     last_incremental_time: Optional[str] = None
@@ -61,6 +74,7 @@ class ShopUserMappingModel(BaseModel):
 
 class TestSQLModel(BaseModel):
     sql_text: str
+    datasource_id: Optional[int] = None
 
 class TestAPIModel(BaseModel):
     url: str
@@ -132,7 +146,7 @@ def delete_shop_mapping(m_id: int):
     conn.close()
     return {"status": "ok", "message": "成功删除店铺责任人关联"}
 
-# ----------------- 数据库配置 API -----------------
+# ----------------- 数据库配置与多数据源管理 API -----------------
 
 @app.get("/api/config/mysql")
 def get_mysql_config():
@@ -143,6 +157,12 @@ def update_mysql_config(config: MySQLConfigModel):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps(config.dict()),))
+    # 同步更新默认数据源
+    cursor.execute("""
+        UPDATE mysql_datasources
+        SET host = ?, port = ?, user = ?, password = ?, database = ?, charset = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE is_default = 1
+    """, (config.host.strip(), config.port, config.user.strip(), config.password, config.database.strip(), config.charset or 'utf8mb4'))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": "MySQL 连接配置更新成功"}
@@ -150,6 +170,139 @@ def update_mysql_config(config: MySQLConfigModel):
 @app.post("/api/config/mysql/test")
 def test_mysql_connection(config: MySQLConfigModel):
     success, msg = DBManager.test_connection(config.dict())
+    return {"success": success, "message": msg}
+
+@app.get("/api/datasources/mysql")
+def list_mysql_datasources():
+    return DBManager.get_all_datasources()
+
+@app.post("/api/datasources/mysql")
+def create_mysql_datasource(ds: MySQLDatasourceModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        if ds.is_default:
+            cursor.execute("UPDATE mysql_datasources SET is_default = 0")
+            
+        cursor.execute("""
+            INSERT INTO mysql_datasources (name, host, port, user, password, database, charset, is_default, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (ds.name.strip(), ds.host.strip(), ds.port, ds.user.strip(), ds.password, ds.database.strip(), ds.charset or 'utf8mb4', 1 if ds.is_default else 0, ds.remark or ""))
+        conn.commit()
+        ds_id = cursor.lastrowid
+        
+        if ds.is_default:
+            cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps({
+                "host": ds.host.strip(), "port": ds.port, "user": ds.user.strip(),
+                "password": ds.password, "database": ds.database.strip(), "charset": ds.charset or 'utf8mb4'
+            }),))
+            conn.commit()
+            
+        conn.close()
+        return {"status": "ok", "id": ds_id, "message": f"成功创建数据源 [{ds.name}]"}
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"保存数据源失败: {e}")
+
+@app.put("/api/datasources/mysql/{ds_id}")
+def update_mysql_datasource(ds_id: int, ds: MySQLDatasourceModel):
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        if ds.is_default:
+            cursor.execute("UPDATE mysql_datasources SET is_default = 0")
+
+        cursor.execute("""
+            UPDATE mysql_datasources
+            SET name = ?, host = ?, port = ?, user = ?, password = ?, database = ?, charset = ?, is_default = ?, remark = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        """, (ds.name.strip(), ds.host.strip(), ds.port, ds.user.strip(), ds.password, ds.database.strip(), ds.charset or 'utf8mb4', 1 if ds.is_default else 0, ds.remark or "", ds_id))
+        conn.commit()
+
+        if ds.is_default:
+            cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps({
+                "host": ds.host.strip(), "port": ds.port, "user": ds.user.strip(),
+                "password": ds.password, "database": ds.database.strip(), "charset": ds.charset or 'utf8mb4'
+            }),))
+            conn.commit()
+
+        conn.close()
+        return {"status": "ok", "message": f"成功更新数据源 [{ds.name}]"}
+    except Exception as e:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"更新数据源失败: {e}")
+
+@app.delete("/api/datasources/mysql/{ds_id}")
+def delete_mysql_datasource(ds_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM mysql_datasources")
+    count = cursor.fetchone()[0]
+    if count <= 1:
+        conn.close()
+        raise HTTPException(status_code=400, detail="至少需要保留一个 MySQL 数据源，不可全部删除")
+
+    cursor.execute("SELECT * FROM mysql_datasources WHERE id = ?", (ds_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        raise HTTPException(status_code=404, detail="指定数据源不存在")
+
+    # 检查是否有场景正在使用此数据源
+    cursor.execute("SELECT COUNT(*) FROM scenarios WHERE datasource_id = ?", (ds_id,))
+    used_count = cursor.fetchone()[0]
+    if used_count > 0:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"该数据源当前正被 {used_count} 个监控场景使用，请先将对应场景切换到其他数据源后再删除")
+
+    cursor.execute("DELETE FROM mysql_datasources WHERE id = ?", (ds_id,))
+    
+    # 如果删除的是默认数据源，自动将第一个剩余数据源设为默认
+    if target["is_default"]:
+        cursor.execute("SELECT id, host, port, user, password, database, charset FROM mysql_datasources ORDER BY id ASC LIMIT 1")
+        new_def = cursor.fetchone()
+        if new_def:
+            cursor.execute("UPDATE mysql_datasources SET is_default = 1 WHERE id = ?", (new_def["id"],))
+            cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps({
+                "host": new_def["host"], "port": new_def["port"], "user": new_def["user"],
+                "password": new_def["password"], "database": new_def["database"], "charset": new_def["charset"]
+            }),))
+            
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": "成功删除数据源"}
+
+@app.post("/api/datasources/mysql/{ds_id}/set-default")
+def set_default_mysql_datasource(ds_id: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM mysql_datasources WHERE id = ?", (ds_id,))
+    target = cursor.fetchone()
+    if not target:
+        conn.close()
+        raise HTTPException(status_code=404, detail="指定数据源不存在")
+
+    cursor.execute("UPDATE mysql_datasources SET is_default = 0")
+    cursor.execute("UPDATE mysql_datasources SET is_default = 1 WHERE id = ?", (ds_id,))
+    cursor.execute("UPDATE sys_configs SET value = ? WHERE key = 'mysql_config'", (json.dumps({
+        "host": target["host"], "port": target["port"], "user": target["user"],
+        "password": target["password"], "database": target["database"], "charset": target["charset"]
+    }),))
+    conn.commit()
+    conn.close()
+    return {"status": "ok", "message": f"已将 [{target['name']}] 设置为默认 MySQL 数据源"}
+
+@app.post("/api/datasources/mysql/test")
+def test_datasource_connection(ds: MySQLDatasourceModel):
+    success, msg = DBManager.test_connection(ds.dict())
+    return {"success": success, "message": msg}
+
+@app.post("/api/datasources/mysql/{ds_id}/test")
+def test_datasource_by_id(ds_id: int):
+    ds = DBManager.get_datasource_by_id(ds_id)
+    if not ds:
+        raise HTTPException(status_code=404, detail="指定数据源不存在")
+    success, msg = DBManager.test_connection(ds)
     return {"success": success, "message": msg}
 
 @app.get("/api/config/interval")
@@ -196,11 +349,17 @@ def update_base_url(payload: Dict[str, str]):
 def list_scenarios():
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM scenarios ORDER BY id DESC")
+    cursor.execute("""
+        SELECT s.*, ds.name as datasource_name
+        FROM scenarios s
+        LEFT JOIN mysql_datasources ds ON s.datasource_id = ds.id
+        ORDER BY s.id DESC
+    """)
     rows = [dict(r) for r in cursor.fetchall()]
     conn.close()
     for r in rows:
         r['actions'] = json.loads(r['actions_json']) if r.get('actions_json') else []
+        r['datasource_id'] = r.get('datasource_id') or 0
     return rows
 
 @app.post("/api/scenarios")
@@ -209,9 +368,9 @@ def create_scenario(sc: ScenarioModel):
     cursor = conn.cursor()
     try:
         cursor.execute("""
-        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, datasource_id, api_config_json, manual_orders_text, last_incremental_time, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.datasource_id or 0, sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or ""))
         conn.commit()
         sc_id = cursor.lastrowid
         conn.close()
@@ -226,9 +385,9 @@ def update_scenario(sc_id: int, sc: ScenarioModel):
     cursor = conn.cursor()
     cursor.execute("""
     UPDATE scenarios 
-    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, datasource_id = ?, api_config_json = ?, manual_orders_text = ?, last_incremental_time = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
+    """, (sc.name, sc.description, sc.sql_text or "", sc.enabled, sc.send_mode, sc.order_key_field, sc.stock_threshold if sc.stock_threshold is not None else 10, sc.target_warehouses or "", sc.dedup_mode or "water_level", json.dumps(sc.actions), sc.data_source or "mysql", sc.datasource_id or 0, sc.api_config_json or "", sc.manual_orders_text or "", sc.last_incremental_time, sc.cron_expr or "", sc_id))
     conn.commit()
     conn.close()
     return {"status": "ok", "message": "场景更新成功"}
@@ -266,6 +425,7 @@ def export_scenario_config(sc_id: int):
             "send_mode": r.get("send_mode") or "batch",
             "order_key_field": r.get("order_key_field") or "订单号",
             "data_source": r.get("data_source") or "mysql",
+            "datasource_id": r.get("datasource_id") or 0,
             "cron_expr": r.get("cron_expr") or "",
             "stock_threshold": r.get("stock_threshold") if r.get("stock_threshold") is not None else 10,
             "target_warehouses": r.get("target_warehouses") or "",
@@ -302,6 +462,7 @@ def import_scenario_config(payload: Dict[str, Any]):
     send_mode = sc_data.get("send_mode", "batch")
     order_key_field = sc_data.get("order_key_field", "订单号")
     data_source = sc_data.get("data_source", "mysql")
+    datasource_id = sc_data.get("datasource_id", 0)
     cron_expr = sc_data.get("cron_expr", "")
     stock_threshold = sc_data.get("stock_threshold", 10)
     target_warehouses = sc_data.get("target_warehouses", "")
@@ -323,15 +484,15 @@ def import_scenario_config(payload: Dict[str, Any]):
         sc_id = exist["id"]
         cursor.execute("""
         UPDATE scenarios 
-        SET description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, api_config_json = ?, manual_orders_text = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
+        SET description = ?, sql_text = ?, enabled = ?, send_mode = ?, order_key_field = ?, stock_threshold = ?, target_warehouses = ?, dedup_mode = ?, actions_json = ?, data_source = ?, datasource_id = ?, api_config_json = ?, manual_orders_text = ?, cron_expr = ?, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-        """, (description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr, sc_id))
+        """, (description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, datasource_id, api_config_json, manual_orders_text, cron_expr, sc_id))
         msg = f"检测到同名场景 [{name}]，已更新覆盖所有配置！"
     else:
         cursor.execute("""
-        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, api_config_json, manual_orders_text, cron_expr))
+        INSERT INTO scenarios (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, datasource_id, api_config_json, manual_orders_text, cron_expr)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (name, description, sql_text, enabled, send_mode, order_key_field, stock_threshold, target_warehouses, dedup_mode, actions_json, data_source, datasource_id, api_config_json, manual_orders_text, cron_expr))
         sc_id = cursor.lastrowid
         msg = f"成功导入新建监控场景 [{name}]！"
         
@@ -355,7 +516,7 @@ def toggle_scenario(sc_id: int, payload: Dict[str, int]):
 @app.post("/api/scenarios/test-sql")
 def test_scenario_sql(payload: TestSQLModel):
     try:
-        results = DBManager.fetch_all(payload.sql_text)
+        results = DBManager.fetch_all(payload.sql_text, datasource_id=payload.datasource_id)
         return {
             "success": True,
             "total": len(results),

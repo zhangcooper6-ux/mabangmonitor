@@ -73,6 +73,10 @@ def init_db():
         cursor.execute("ALTER TABLE scenarios ADD COLUMN dedup_mode TEXT DEFAULT 'water_level'")
     except Exception:
         pass
+    try:
+        cursor.execute("ALTER TABLE scenarios ADD COLUMN datasource_id INTEGER DEFAULT 0")
+    except Exception:
+        pass
 
     # 5. 水位状态追踪表 (用于库存预警动态锁定/解锁)
     cursor.execute("""
@@ -167,6 +171,24 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_archived_dedup_scenario ON archived_dedup_records(scenario_name)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_archived_dedup_order_key ON archived_dedup_records(order_key)")
 
+    # 8. MySQL 多数据源管理表
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS mysql_datasources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER DEFAULT 3306,
+        user TEXT NOT NULL,
+        password TEXT NOT NULL,
+        database TEXT NOT NULL,
+        charset TEXT DEFAULT 'utf8mb4',
+        is_default INTEGER DEFAULT 0,
+        remark TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
     # 初始默认 MySQL 配置
     default_mysql = {
         "host": "127.0.0.1",
@@ -178,6 +200,26 @@ def init_db():
     }
     cursor.execute("INSERT OR IGNORE INTO sys_configs (key, value) VALUES ('mysql_config', ?)", (json.dumps(default_mysql),))
     cursor.execute("INSERT OR IGNORE INTO sys_configs (key, value) VALUES ('interval_seconds', '60')")
+
+    # 自动迁移旧版全局 MySQL 配置到 mysql_datasources 数据源表中 (若当前无数据源)
+    cursor.execute("SELECT COUNT(*) FROM mysql_datasources")
+    ds_count = cursor.fetchone()[0]
+    if ds_count == 0:
+        cursor.execute("SELECT value FROM sys_configs WHERE key = 'mysql_config'")
+        cfg_row = cursor.fetchone()
+        cfg_obj = json.loads(cfg_row['value']) if cfg_row and cfg_row['value'] else default_mysql
+        cursor.execute("""
+            INSERT INTO mysql_datasources (name, host, port, user, password, database, charset, is_default, remark)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, '系统默认数据源')
+        """, (
+            "默认数据源",
+            cfg_obj.get("host", "127.0.0.1"),
+            int(cfg_obj.get("port", 3306)),
+            cfg_obj.get("user", "root"),
+            cfg_obj.get("password", ""),
+            cfg_obj.get("database", "data_analysis"),
+            cfg_obj.get("charset", "utf8mb4")
+        ))
 
     # 尝试自动探测本机局域网 IP
     try:

@@ -33,8 +33,11 @@
         <el-button type="info" plain size="small" @click="openShopModal">
           👤 店铺-责任人/飞书映射
         </el-button>
+        <el-button type="primary" plain size="small" @click="openDatasourcesModal">
+          🗄️ MySQL 数据源 ({{ mysqlDatasources.length }})
+        </el-button>
         <el-button type="warning" plain size="small" @click="openConfigModal">
-          ⚙️ 数据库与全局配置
+          ⚙️ 系统设置
         </el-button>
         <el-button type="success" size="small" :loading="runningAll" @click="handleRunAll">
           ⚡ 立即扫描全部生效场景
@@ -68,10 +71,10 @@
           </div>
           <div class="p-2 bg-amber-50 text-amber-600 rounded-full text-lg">🛡️</div>
         </div>
-        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-blue-500">
+        <div class="bg-white rounded-lg p-3.5 shadow flex justify-between items-center border-l-4 border-blue-500 cursor-pointer hover:bg-blue-50/30 transition" @click="openDatasourcesModal" title="点击管理 MySQL 多数据源">
           <div>
-            <div class="text-xs text-gray-500 font-semibold uppercase">数据库主机</div>
-            <div class="text-base font-bold text-blue-600 mt-0.5 truncate max-w-[180px]">{{ mysqlConfig ? (mysqlConfig.host + ':' + mysqlConfig.port) : '127.0.0.1:3306' }}</div>
+            <div class="text-xs text-gray-500 font-semibold uppercase">MySQL 数据源</div>
+            <div class="text-base font-bold text-blue-600 mt-0.5 truncate max-w-[180px]">{{ mysqlDatasources.length }} 个 (默认: {{ defaultDatasource ? defaultDatasource.name : (mysqlConfig ? mysqlConfig.host : '127.0.0.1') }})</div>
           </div>
           <div class="p-2 bg-blue-50 text-blue-600 rounded-full text-lg">🗄️</div>
         </div>
@@ -107,9 +110,9 @@
               <el-table-column label="数据源 / 调度 / 增量时间" width="220" align="center">
                 <template #default="scope">
                   <div class="text-xs">
-                    <div class="flex items-center justify-center space-x-1">
+                    <div class="flex items-center justify-center space-x-1 flex-wrap gap-y-1">
                       <el-tag size="small" :type="scope.row.data_source === 'api' ? 'primary' : (scope.row.data_source === 'manual' ? 'warning' : (scope.row.data_source === 'none' ? 'danger' : 'info'))">
-                        {{ scope.row.data_source === 'api' ? '🌐 API' : (scope.row.data_source === 'manual' ? '✍️ 手动' : (scope.row.data_source === 'none' ? '⚡ 无数据源' : '🗄️ MySQL')) }}
+                        {{ scope.row.data_source === 'api' ? '🌐 API' : (scope.row.data_source === 'manual' ? '✍️ 手动' : (scope.row.data_source === 'none' ? '⚡ 无数据源' : ('🗄️ ' + (scope.row.datasource_name || '默认MySQL')))) }}
                       </el-tag>
                       <el-tag v-if="scope.row.cron_expr" size="small" type="purple" class="font-mono" title="Cron 调度表达式">
                         ⏱️ {{ scope.row.cron_expr }}
@@ -679,8 +682,20 @@
         </el-form-item>
 
         <!-- MySQL 数据源配置 -->
-        <div v-if="editForm.data_source === 'mysql'">
-          <el-form-item label="监控 SQL 语句" required>
+        <div v-if="editForm.data_source === 'mysql'" class="space-y-3 bg-blue-50/40 p-3 rounded border border-blue-100 mb-4">
+          <el-form-item label="选择 MySQL 数据源" class="!mb-2">
+            <div class="flex items-center space-x-2 w-full">
+              <el-select v-model="editForm.datasource_id" placeholder="选择目标 MySQL 数据源" class="flex-1">
+                <el-option :key="0" :label="'⚡ 默认数据源 (' + (defaultDatasource ? defaultDatasource.name + ' - ' + defaultDatasource.host + ':' + defaultDatasource.port : (mysqlConfig ? mysqlConfig.host : '未配置')) + ')'" :value="0"></el-option>
+                <el-option v-for="ds in mysqlDatasources" :key="ds.id" :label="ds.name + ' (' + ds.host + ':' + ds.port + ' / ' + ds.database + ')' + (ds.is_default ? ' [默认]' : '')" :value="ds.id"></el-option>
+              </el-select>
+              <el-button type="primary" link size="small" @click="openDatasourcesModal">⚙️ 数据源管理</el-button>
+            </div>
+            <div class="text-[11px] text-gray-500 mt-1">
+              可针对不同业务线场景指定特定的 MySQL 数据库进行查询。如选择“默认数据源”，则自动跟随全局默认数据库配置。
+            </div>
+          </el-form-item>
+          <el-form-item label="监控 SQL 语句" required class="!mb-0">
             <el-input type="textarea" :rows="5" v-model="editForm.sql_text" class="sql-code" placeholder="输入标准的 MySQL 查询语句"></el-input>
             <div class="mt-2 flex space-x-2">
               <el-button type="info" size="small" @click="testSQL" :loading="testingSQL">🛠️ 在线测试 SQL</el-button>
@@ -1003,34 +1018,113 @@
       </template>
     </el-dialog>
 
-    <!-- 数据库配置 Modal -->
-    <el-dialog v-model="configModalVisible" title="MySQL 数据库全局设置" width="500px">
-      <el-form :model="mysqlConfig" label-width="110px">
-        <el-form-item label="MySQL 主机">
-          <el-input v-model="mysqlConfig.host"></el-input>
+    <!-- MySQL 多数据源管理 Modal -->
+    <el-dialog v-model="datasourcesModalVisible" title="🗄️ MySQL 多数据源管理" width="920px">
+      <div class="space-y-3">
+        <div class="flex justify-between items-center bg-blue-50/60 p-2.5 rounded border border-blue-100">
+          <span class="text-xs text-blue-800">
+            💡 支持配置多个不同服务器、端口或不同库的 MySQL 连接。各监控场景在配置时可自由选择绑定的数据源。
+          </span>
+          <el-button type="primary" size="small" icon="Plus" @click="openDsEditModal(null)">
+            新增 MySQL 数据源
+          </el-button>
+        </div>
+
+        <el-table :data="mysqlDatasources" border stripe class="w-full" size="small">
+          <el-table-column prop="id" label="ID" width="55" align="center"></el-table-column>
+          <el-table-column prop="name" label="数据源名称" min-width="150">
+            <template #default="scope">
+              <span class="font-bold text-indigo-900">{{ scope.row.name }}</span>
+              <el-tag v-if="scope.row.is_default" size="small" type="success" class="ml-1">默认</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="连接主机:端口" min-width="160">
+            <template #default="scope">
+              <span class="font-mono text-xs">{{ scope.row.host }}:{{ scope.row.port }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="database" label="数据库" min-width="120">
+            <template #default="scope">
+              <span class="font-mono text-xs">{{ scope.row.database }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="user" label="用户名" width="100">
+            <template #default="scope">
+              <span class="font-mono text-xs">{{ scope.row.user }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="remark" label="备注说明" min-width="120" show-overflow-tooltip></el-table-column>
+          <el-table-column label="操作" width="230" align="center">
+            <template #default="scope">
+              <div class="flex items-center justify-center space-x-1">
+                <el-button size="small" type="info" link @click="testDatasource(scope.row)">测试</el-button>
+                <el-button size="small" type="primary" link @click="openDsEditModal(scope.row)">编辑</el-button>
+                <el-button v-if="!scope.row.is_default" size="small" type="success" link @click="setDefaultDatasource(scope.row)">设为默认</el-button>
+                <el-button size="small" type="danger" link @click="deleteDatasource(scope.row)">删除</el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="datasourcesModalVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增 / 编辑单个数据源 Modal -->
+    <el-dialog v-model="dsEditModalVisible" :title="dsEditForm.id ? '编辑 MySQL 数据源' : '新增 MySQL 数据源'" width="520px" append-to-body>
+      <el-form :model="dsEditForm" label-width="110px">
+        <el-form-item label="数据源名称" required>
+          <el-input v-model="dsEditForm.name" placeholder="例如: 生产马帮订单库 / 海外仓数据 / 分析库"></el-input>
         </el-form-item>
-        <el-form-item label="端口">
-          <el-input v-model.number="mysqlConfig.port"></el-input>
+        <el-form-item label="MySQL 主机" required>
+          <el-input v-model="dsEditForm.host" placeholder="例如: 127.0.0.1 或 172.16.2.133"></el-input>
         </el-form-item>
-        <el-form-item label="用户名">
-          <el-input v-model="mysqlConfig.user"></el-input>
+        <el-form-item label="端口" required>
+          <el-input v-model.number="dsEditForm.port" placeholder="3306"></el-input>
         </el-form-item>
-        <el-form-item label="密码">
-          <el-input type="password" v-model="mysqlConfig.password" show-password></el-input>
+        <el-form-item label="用户名" required>
+          <el-input v-model="dsEditForm.user" placeholder="root"></el-input>
         </el-form-item>
-        <el-form-item label="默认数据库">
-          <el-input v-model="mysqlConfig.database"></el-input>
+        <el-form-item label="密码" required>
+          <el-input type="password" v-model="dsEditForm.password" show-password placeholder="数据库连接密码"></el-input>
         </el-form-item>
-        <el-form-item label="轮询时间(秒)">
-          <el-input v-model.number="intervalSeconds"></el-input>
+        <el-form-item label="数据库名称" required>
+          <el-input v-model="dsEditForm.database" placeholder="例如: data_analysis 或 mabang_erp"></el-input>
         </el-form-item>
-        <el-form-item label="服务器BaseURL">
-          <el-input v-model="serverBaseUrl" placeholder="例如: http://172.16.12.188:8000 (供飞书客户端下载Excel)"></el-input>
+        <el-form-item label="字符集">
+          <el-input v-model="dsEditForm.charset" placeholder="utf8mb4"></el-input>
+        </el-form-item>
+        <el-form-item label="设为默认">
+          <el-switch v-model="dsEditForm.is_default" :active-value="1" :inactive-value="0"></el-switch>
+          <span class="text-xs text-gray-500 ml-2">设为默认后，未指定数据源的场景将默认使用此连接</span>
+        </el-form-item>
+        <el-form-item label="备注说明">
+          <el-input v-model="dsEditForm.remark" placeholder="可选"></el-input>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button type="info" plain @click="testMySQL">测试连通性</el-button>
-        <el-button type="primary" @click="saveMySQLConfig">保存全局设置</el-button>
+        <el-button type="info" plain @click="testDsEditForm" :loading="testingDs">测试连接</el-button>
+        <el-button @click="dsEditModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveDatasource">保存数据源</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 系统全局配置 Modal -->
+    <el-dialog v-model="configModalVisible" title="⚙️ 系统与监控轮询全局设置" width="520px">
+      <el-form label-width="120px">
+        <el-form-item label="轮询时间(秒)">
+          <el-input v-model.number="intervalSeconds" placeholder="默认 60 秒"></el-input>
+          <div class="text-xs text-gray-400 mt-1">后台轮询监控引擎扫描各生效场景的时间间隔（单位：秒）。</div>
+        </el-form-item>
+        <el-form-item label="服务器BaseURL">
+          <el-input v-model="serverBaseUrl" placeholder="例如: http://172.16.2.133:8000 (供飞书客户端下载Excel)"></el-input>
+          <div class="text-xs text-gray-400 mt-1">飞书卡片中下载 Excel 报告或访问系统时的外网/局域网基础地址。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="configModalVisible = false">取消</el-button>
+        <el-button type="primary" @click="saveGlobalConfig">保存系统配置</el-button>
       </template>
     </el-dialog>
 
@@ -1745,12 +1839,160 @@
         const intervalSeconds = ref(60);
         const serverBaseUrl = ref('http://127.0.0.1:8000');
 
+        const mysqlDatasources = ref([]);
+        const datasourcesModalVisible = ref(false);
+        const dsEditModalVisible = ref(false);
+        const testingDs = ref(false);
+        const dsEditForm = ref({
+          id: null,
+          name: '',
+          host: '127.0.0.1',
+          port: 3306,
+          user: 'root',
+          password: '',
+          database: '',
+          charset: 'utf8mb4',
+          is_default: 0,
+          remark: ''
+        });
+
+        const defaultDatasource = computed(() => {
+          return mysqlDatasources.value.find(ds => ds.is_default === 1) || (mysqlDatasources.value.length > 0 ? mysqlDatasources.value[0] : null);
+        });
+
+        const fetchMySQLDatasources = async () => {
+          try {
+            const res = await axios.get('/api/datasources/mysql');
+            mysqlDatasources.value = res.data || [];
+          } catch(e) {
+            console.error('获取 MySQL 数据源列表失败:', e);
+          }
+        };
+
+        const openDatasourcesModal = () => {
+          fetchMySQLDatasources();
+          datasourcesModalVisible.value = true;
+        };
+
+        const openDsEditModal = (ds) => {
+          if (ds) {
+            dsEditForm.value = JSON.parse(JSON.stringify(ds));
+          } else {
+            dsEditForm.value = {
+              id: null,
+              name: '',
+              host: '127.0.0.1',
+              port: 3306,
+              user: 'root',
+              password: '',
+              database: '',
+              charset: 'utf8mb4',
+              is_default: mysqlDatasources.value.length === 0 ? 1 : 0,
+              remark: ''
+            };
+          }
+          dsEditModalVisible.value = true;
+        };
+
+        const testDsEditForm = async () => {
+          if (!dsEditForm.value.host || !dsEditForm.value.user || !dsEditForm.value.database) {
+            ElementPlus.ElMessage.warning('主机、用户名和数据库名不能为空');
+            return;
+          }
+          testingDs.value = true;
+          try {
+            const res = await axios.post('/api/datasources/mysql/test', dsEditForm.value);
+            if (res.data.success) {
+              ElementPlus.ElMessage.success(res.data.message || '连接测试成功');
+            } else {
+              ElementPlus.ElMessage.error(res.data.message || '连接测试失败');
+            }
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || e.message || '连接测试异常');
+          } finally {
+            testingDs.value = false;
+          }
+        };
+
+        const testDatasource = async (ds) => {
+          try {
+            const res = await axios.post(`/api/datasources/mysql/${ds.id}/test`);
+            if (res.data.success) {
+              ElementPlus.ElMessage.success(`[${ds.name}] ${res.data.message || '连接正常'}`);
+            } else {
+              ElementPlus.ElMessage.error(`[${ds.name}] ${res.data.message || '连接失败'}`);
+            }
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || `[${ds.name}] 测试连接异常`);
+          }
+        };
+
+        const saveDatasource = async () => {
+          if (!dsEditForm.value.name || !dsEditForm.value.host || !dsEditForm.value.user || !dsEditForm.value.database) {
+            ElementPlus.ElMessage.warning('数据源名称、主机、用户名和数据库不能为空');
+            return;
+          }
+          try {
+            if (dsEditForm.value.id) {
+              await axios.put(`/api/datasources/mysql/${dsEditForm.value.id}`, dsEditForm.value);
+              ElementPlus.ElMessage.success('更新 MySQL 数据源成功');
+            } else {
+              await axios.post('/api/datasources/mysql', dsEditForm.value);
+              ElementPlus.ElMessage.success('创建 MySQL 数据源成功');
+            }
+            dsEditModalVisible.value = false;
+            fetchMySQLDatasources();
+            fetchMySQLConfig();
+            fetchScenarios();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存数据源失败');
+          }
+        };
+
+        const setDefaultDatasource = async (ds) => {
+          try {
+            await axios.post(`/api/datasources/mysql/${ds.id}/set-default`);
+            ElementPlus.ElMessage.success(`已将 [${ds.name}] 设置为默认数据源`);
+            fetchMySQLDatasources();
+            fetchMySQLConfig();
+            fetchScenarios();
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '设为默认失败');
+          }
+        };
+
+        const deleteDatasource = async (ds) => {
+          if (confirm(`确定要删除数据源 [${ds.name}] 吗？`)) {
+            try {
+              await axios.delete(`/api/datasources/mysql/${ds.id}`);
+              ElementPlus.ElMessage.success('成功删除数据源');
+              fetchMySQLDatasources();
+              fetchMySQLConfig();
+              fetchScenarios();
+            } catch(e) {
+              ElementPlus.ElMessage.error(e.response?.data?.detail || '删除数据源失败');
+            }
+          }
+        };
+
+        const saveGlobalConfig = async () => {
+          try {
+            await axios.post('/api/config/interval', { interval_seconds: intervalSeconds.value });
+            await axios.post('/api/config/base-url', { server_base_url: serverBaseUrl.value });
+            ElementPlus.ElMessage.success('系统全局配置已更新');
+            configModalVisible.value = false;
+          } catch(e) {
+            ElementPlus.ElMessage.error(e.response?.data?.detail || '保存系统配置失败');
+          }
+        };
+
         const editForm = ref({
           id: null,
           name: '',
           description: '',
           cron_expr: '',
           data_source: 'mysql',
+          datasource_id: 0,
           order_key_field: '订单号',
           stock_threshold: 10,
           target_warehouses: '',
@@ -1792,7 +2034,10 @@
           testingSQL.value = true;
           testResult.value = null;
           try {
-            const res = await axios.post('/api/scenarios/test-sql', { sql_text: editForm.value.sql_text });
+            const res = await axios.post('/api/scenarios/test-sql', { 
+              sql_text: editForm.value.sql_text,
+              datasource_id: editForm.value.datasource_id || null
+            });
             testResult.value = res.data;
           } catch(e) {
             testResult.value = { success: false, message: e.message };
@@ -1957,6 +2202,7 @@
             if (!editForm.value.dedup_mode) editForm.value.dedup_mode = 'water_level';
             if (!editForm.value.send_mode) editForm.value.send_mode = 'batch';
             if (!editForm.value.data_source) editForm.value.data_source = 'mysql';
+            if (editForm.value.datasource_id === undefined || editForm.value.datasource_id === null) editForm.value.datasource_id = 0;
             if (editForm.value.api_config_json) {
               try {
                 const parsed = JSON.parse(editForm.value.api_config_json);
@@ -1989,6 +2235,7 @@
               description: '',
               cron_expr: '',
               data_source: 'mysql',
+              datasource_id: 0,
               order_key_field: '订单号',
               stock_threshold: 10,
               target_warehouses: '',
@@ -2293,6 +2540,7 @@
         onMounted(() => {
           fetchScenarios();
           fetchShopMappings();
+          fetchMySQLDatasources();
           fetchMySQLConfig();
           fetchLogs();
           fetchDedup();
@@ -2398,6 +2646,21 @@
           mysqlConfig,
           intervalSeconds,
           serverBaseUrl,
+          mysqlDatasources,
+          datasourcesModalVisible,
+          dsEditModalVisible,
+          testingDs,
+          dsEditForm,
+          defaultDatasource,
+          fetchMySQLDatasources,
+          openDatasourcesModal,
+          openDsEditModal,
+          testDsEditForm,
+          testDatasource,
+          saveDatasource,
+          setDefaultDatasource,
+          deleteDatasource,
+          saveGlobalConfig,
           editForm,
           shopEditForm,
           exportScenarioConfig,

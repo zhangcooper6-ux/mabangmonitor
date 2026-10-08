@@ -7,16 +7,58 @@ from app_db import get_db
 logger = logging.getLogger("OrderMonitor.DBManager")
 
 class DBManager:
-    """动态获取 SQLite 中保存的 MySQL 全局配置，进行数据库操作与测试"""
+    """管理并连接多个 MySQL 数据源，执行查询与连通性测试"""
+
+    @staticmethod
+    def get_all_datasources() -> List[Dict[str, Any]]:
+        """获取所有已配置的 MySQL 数据源"""
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM mysql_datasources ORDER BY is_default DESC, id ASC")
+        rows = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+        return rows
+
+    @staticmethod
+    def get_datasource_by_id(ds_id: Optional[int]) -> Optional[Dict[str, Any]]:
+        """根据 ID 获取指定数据源"""
+        if not ds_id:
+            return None
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM mysql_datasources WHERE id = ?", (ds_id,))
+        row = cursor.fetchone()
+        conn.close()
+        return dict(row) if row else None
+
+    @staticmethod
+    def get_default_datasource() -> Dict[str, Any]:
+        """获取当前默认的 MySQL 数据源"""
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM mysql_datasources WHERE is_default = 1 LIMIT 1")
+        row = cursor.fetchone()
+        if not row:
+            cursor.execute("SELECT * FROM mysql_datasources ORDER BY id ASC LIMIT 1")
+            row = cursor.fetchone()
+        conn.close()
+        if row:
+            return dict(row)
+        return DBManager.get_mysql_config()
+
     @staticmethod
     def get_mysql_config() -> Dict[str, Any]:
+        """兼容旧版单数据源全局读取"""
         conn = get_db()
         cursor = conn.cursor()
         cursor.execute("SELECT value FROM sys_configs WHERE key = 'mysql_config'")
         row = cursor.fetchone()
         conn.close()
         if row and row['value']:
-            return json.loads(row['value'])
+            try:
+                return json.loads(row['value'])
+            except Exception:
+                pass
         return {
             "host": "127.0.0.1",
             "port": 3306,
@@ -45,8 +87,18 @@ class DBManager:
             return False, f"数据库连接失败: {str(e)}"
 
     @staticmethod
-    def fetch_all(sql: str, custom_config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        cfg = custom_config or DBManager.get_mysql_config()
+    def fetch_all(sql: str, custom_config: Optional[Dict[str, Any]] = None, datasource_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """
+        执行 SQL 查询并返回字典列表。
+        优先使用 custom_config，其次使用 datasource_id 对应的数据源，未指定时回退到默认数据源。
+        """
+        if custom_config:
+            cfg = custom_config
+        elif datasource_id:
+            cfg = DBManager.get_datasource_by_id(datasource_id) or DBManager.get_default_datasource()
+        else:
+            cfg = DBManager.get_default_datasource()
+
         conn = None
         try:
             conn = pymysql.connect(
@@ -68,7 +120,9 @@ class DBManager:
                             row[k] = str(v)
                 return results
         except Exception as e:
-            logger.error(f"执行 SQL 失败: {e}\nSQL: {sql}")
+            ds_name = cfg.get("name") or "默认数据源"
+            ds_info = f"{cfg.get('host')}:{cfg.get('port')}/{cfg.get('database')}"
+            logger.error(f"执行 SQL 失败 (数据源: [{ds_name}] {ds_info}): {e}\nSQL: {sql}")
             raise e
         finally:
             if conn:
