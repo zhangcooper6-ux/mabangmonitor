@@ -559,9 +559,16 @@ class ActionHandler:
                     target_frame = get_active_target_frame()
 
                     check_all_selector = (action_cfg.get("check_all_selector") or "").strip() or "input[type='checkbox'].check-all, .table-header input[type='checkbox']"
-                    row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip() or "tbody tr input[type='checkbox']"
+                    row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip()
                     # 默认只统计包含 checkbox 的真正订单行 (避免马帮等 ERP 拆分商品明细导致 1 条订单占 2 个 <tr> 算成双倍行数)
-                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox'])"
+                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox']), tbody tr, #vue-list-body > li, #orderlistLi ul li"
+
+                    # 智能根据 table_row_selector 推导 row_checkbox_selector 默认值
+                    if not row_checkbox_selector:
+                        if "li" in table_row_selector:
+                            row_checkbox_selector = f"{table_row_selector}.active, {table_row_selector} input[type='checkbox'], tbody tr input[type='checkbox']"
+                        else:
+                            row_checkbox_selector = "tbody tr input[type='checkbox'], #vue-list-body > li.active, #orderlistLi ul li input[type='checkbox']"
 
                     chunk_skipped_or_failed = False
                     checked_count = -1
@@ -685,7 +692,7 @@ class ActionHandler:
                                     }}''', selector)
                                 page.wait_for_timeout(1500)
 
-                                # 点击全选后，精准统计页面实际行数与已勾选复选框数量
+                                # 点击全选后，精准统计页面实际行数与已勾选复选框/激活行数量
                                 try:
                                     actual_rows_count = curr_frame.locator(table_row_selector).count()
                                     if actual_rows_count == 0:
@@ -694,7 +701,36 @@ class ActionHandler:
                                     actual_rows_count = -1
 
                                 try:
-                                    checked_count = curr_frame.locator(f"{row_checkbox_selector}:visible:checked").count()
+                                    js_count_checked = '''(args) => {
+                                        const { row_cb_sel, table_row_sel } = args;
+                                        let count = 0;
+                                        
+                                        // 1. 若配置了特定选择器，先检测是否直接选中的就是激活行 (如 li.active, .is-checked 等)
+                                        if (row_cb_sel) {
+                                            const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
+                                            if (directEls.length > 0 && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked') || row_cb_sel.includes(':checked'))) {
+                                                return directEls.length;
+                                            }
+                                        }
+
+                                        // 2. 统计可见并处于 checked 状态的 input[type=checkbox]
+                                        const checkedInputs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => el.offsetWidth > 0 || el.checked);
+                                        if (checkedInputs.length > 0) {
+                                            return checkedInputs.length;
+                                        }
+
+                                        // 3. 统计带有 active / is-checked / selected 等类名的列表行或表格行
+                                        const activeRows = Array.from(document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected, li.active, .el-table__row.current-row')).filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
+                                        if (activeRows.length > 0) {
+                                            return activeRows.length;
+                                        }
+
+                                        return 0;
+                                    }'''
+                                    checked_count = curr_frame.evaluate(js_count_checked, {
+                                        "row_cb_sel": row_checkbox_selector,
+                                        "table_row_sel": table_row_selector
+                                    })
                                 except Exception:
                                     checked_count = -1
 
@@ -728,15 +764,28 @@ class ActionHandler:
                                     
                                     # 尝试获取页面上勾选行的单号文本，精准定位真正处理成功的单号，剔除未查到/未勾选的单号
                                     try:
-                                        js_get_keys = '''(selectors) => {
+                                        js_get_keys = '''(args) => {
+                                            const { row_checkbox } = args;
                                             const keys = [];
-                                            const cbs = document.querySelectorAll(selectors.row_checkbox + ':checked');
-                                            cbs.forEach(cb => {
-                                                const tr = cb.closest('tr') || cb.closest('li');
-                                                if (tr) {
-                                                    const text = tr.innerText || tr.textContent || '';
-                                                    keys.push(text);
-                                                }
+                                            
+                                            // 收集激活行或包含 checked checkbox 的行
+                                            const matchedRows = [];
+                                            if (row_checkbox && (row_checkbox.includes('.active') || row_checkbox.includes('.is-checked'))) {
+                                                document.querySelectorAll(row_checkbox).forEach(el => matchedRows.push(el));
+                                            }
+                                            
+                                            document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+                                                const r = cb.closest('tr') || cb.closest('li');
+                                                if (r && !matchedRows.includes(r)) matchedRows.push(r);
+                                            });
+
+                                            document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
+                                                if (!matchedRows.includes(r)) matchedRows.push(r);
+                                            });
+
+                                            matchedRows.forEach(tr => {
+                                                const text = tr.innerText || tr.textContent || '';
+                                                keys.push(text);
                                             });
                                             return keys;
                                         }'''
@@ -772,27 +821,37 @@ class ActionHandler:
                                 # 排除点击搜索按钮时的触发导出，避免在筛选阶段提前导出未执行的勾选记录
                                 if not is_search_btn:
                                     try:
-                                        js_extract_checked_orders = '''(row_checkbox_sel) => {
+                                        js_extract_checked_orders = '''(args) => {
+                                            const { row_cb_sel } = args;
                                             const orders = [];
-                                            const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
-                                            cbs.forEach((cb, idx) => {
-                                                const tr = cb.closest('tr') || cb.closest('li');
-                                                if (tr) {
-                                                    const tds = tr.querySelectorAll('td, div, span');
-                                                    const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                                    // 从行文本中抽样提取关键字段（如订单号/交易号/批次号等）
-                                                    const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
-                                                    orders.push({
-                                                         "序号": idx + 1,
-                                                         "提取时间": new Date().toLocaleString(),
-                                                         "关键单号": matchOrderNo ? matchOrderNo[0] : "",
-                                                         "页面行完整摘要": rowText.substring(0, 500)
-                                                     });
-                                                }
+                                            const matchedRows = [];
+                                            
+                                            if (row_cb_sel && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked'))) {
+                                                document.querySelectorAll(row_cb_sel).forEach(el => matchedRows.push(el));
+                                            }
+                                            
+                                            document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+                                                const r = cb.closest('tr') || cb.closest('li');
+                                                if (r && !matchedRows.includes(r)) matchedRows.push(r);
+                                            });
+
+                                            document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
+                                                if (!matchedRows.includes(r)) matchedRows.push(r);
+                                            });
+
+                                            matchedRows.forEach((tr, idx) => {
+                                                const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
+                                                const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                                orders.push({
+                                                     "序号": idx + 1,
+                                                     "提取时间": new Date().toLocaleString(),
+                                                     "关键单号": matchOrderNo ? matchOrderNo[0] : "",
+                                                     "页面行完整摘要": rowText.substring(0, 500)
+                                                 });
                                             });
                                             return orders;
                                         }'''
-                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, {"row_cb_sel": row_checkbox_selector})
                                         if extracted_orders and len(extracted_orders) > 0 and not has_exported_excel:
                                             from excel_exporter import ExcelExporter
                                             export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
@@ -903,25 +962,37 @@ class ActionHandler:
                         # 兜底导出校验：若步骤序列末端为 wait 等非 click 节点，且先前未完成导出，则在此自动提现勾选导出一次
                         if not has_exported_excel:
                             try:
-                                js_extract_checked_orders = '''(row_checkbox_sel) => {
+                                js_extract_checked_orders = '''(args) => {
+                                    const { row_cb_sel } = args;
                                     const orders = [];
-                                    const cbs = document.querySelectorAll(row_checkbox_sel + ':checked');
-                                    cbs.forEach((cb, idx) => {
-                                        const tr = cb.closest('tr') || cb.closest('li');
-                                        if (tr) {
-                                            const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                            const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
-                                            orders.push({
-                                                 "序号": idx + 1,
-                                                 "提取时间": new Date().toLocaleString(),
-                                                 "关键单号": matchOrderNo ? matchOrderNo[0] : "",
-                                                 "页面行完整摘要": rowText.substring(0, 500)
-                                             });
-                                        }
+                                    const matchedRows = [];
+                                    
+                                    if (row_cb_sel && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked'))) {
+                                        document.querySelectorAll(row_cb_sel).forEach(el => matchedRows.push(el));
+                                    }
+                                    
+                                    document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+                                        const r = cb.closest('tr') || cb.closest('li');
+                                        if (r && !matchedRows.includes(r)) matchedRows.push(r);
+                                    });
+
+                                    document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
+                                        if (!matchedRows.includes(r)) matchedRows.push(r);
+                                    });
+
+                                    matchedRows.forEach((tr, idx) => {
+                                        const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
+                                        const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                        orders.push({
+                                             "序号": idx + 1,
+                                             "提取时间": new Date().toLocaleString(),
+                                             "关键单号": matchOrderNo ? matchOrderNo[0] : "",
+                                             "页面行完整摘要": rowText.substring(0, 500)
+                                         });
                                     });
                                     return orders;
                                 }'''
-                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, row_checkbox_selector)
+                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, {"row_cb_sel": row_checkbox_selector})
                                 if extracted_orders and len(extracted_orders) > 0:
                                     from excel_exporter import ExcelExporter
                                     export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)

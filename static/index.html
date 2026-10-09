@@ -922,15 +922,19 @@
               <el-input v-model="act.target_url" size="small" placeholder="https://private.mabangerp.com/index.php?mod=order.syncPlatformError"></el-input>
             </div>
 
-            <!-- 可选配置：全选校验选择器 -->
-            <div class="grid grid-cols-2 gap-2 bg-blue-50 p-2 rounded border border-blue-100">
+            <!-- 可选配置：全选校验与行选择器 -->
+            <div class="grid grid-cols-3 gap-2 bg-blue-50 p-2 rounded border border-blue-100">
               <div>
-                <label class="text-xs font-semibold text-blue-700 block mb-1">自定义全选框 CSS 选择器 (默认自动判定)</label>
-                <el-input v-model="act.check_all_selector" size="small" placeholder="如: .check-all 或 #order-common input"></el-input>
+                <label class="text-xs font-semibold text-blue-700 block mb-1">自定义全选框选择器 (默认自动判定)</label>
+                <el-input v-model="act.check_all_selector" size="small" placeholder="如: #orderlistLi ul li input"></el-input>
               </div>
               <div>
-                <label class="text-xs font-semibold text-blue-700 block mb-1">自定义表格数据行 CSS 选择器 (默认: tbody tr)</label>
-                <el-input v-model="act.table_row_selector" size="small" placeholder="默认: tbody tr"></el-input>
+                <label class="text-xs font-semibold text-blue-700 block mb-1">自定义数据行选择器 (默认: 智能适配)</label>
+                <el-input v-model="act.table_row_selector" size="small" placeholder="如: #vue-list-body > li 或 tbody tr"></el-input>
+              </div>
+              <div>
+                <label class="text-xs font-semibold text-blue-700 block mb-1">自定义勾选框/激活行选择器 (可选)</label>
+                <el-input v-model="act.row_checkbox_selector" size="small" placeholder="如: #vue-list-body > li.active"></el-input>
               </div>
             </div>
             
