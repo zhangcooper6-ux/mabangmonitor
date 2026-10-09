@@ -831,26 +831,32 @@ class ActionHandler:
                                 if not is_search_btn:
                                     try:
                                         js_extract_checked_orders = '''(args) => {
-                                            const { row_cb_sel } = args;
+                                            const { row_cb_sel, table_row_sel } = args;
                                             const orders = [];
                                             const matchedRows = [];
                                             
-                                            if (row_cb_sel && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked'))) {
-                                                document.querySelectorAll(row_cb_sel).forEach(el => matchedRows.push(el));
+                                            // 1. 若配置了特定选择器，优先精准按该选择器提取
+                                            if (row_cb_sel) {
+                                                document.querySelectorAll(row_cb_sel).forEach(el => {
+                                                    if (!matchedRows.includes(el)) matchedRows.push(el);
+                                                });
                                             }
                                             
-                                            document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
-                                                const r = cb.closest('tr') || cb.closest('li');
-                                                if (r && !matchedRows.includes(r)) matchedRows.push(r);
-                                            });
-
-                                            document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
-                                                if (!matchedRows.includes(r)) matchedRows.push(r);
-                                            });
+                                            // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
+                                            if (matchedRows.length === 0) {
+                                                const containerSel = table_row_sel || '#vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                                document.querySelectorAll(containerSel).forEach(r => {
+                                                    const cb = r.querySelector('input[type="checkbox"]');
+                                                    const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
+                                                    if (isChecked && !matchedRows.includes(r)) {
+                                                        matchedRows.push(r);
+                                                    }
+                                                });
+                                            }
 
                                             matchedRows.forEach((tr, idx) => {
                                                 const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                                const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                                const matchOrderNo = rowText.match(/\\b[A-Za-z0-9_-]{12,25}\\b/);
                                                 orders.push({
                                                      "序号": idx + 1,
                                                      "提取时间": new Date().toLocaleString(),
@@ -860,7 +866,10 @@ class ActionHandler:
                                             });
                                             return orders;
                                         }'''
-                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, {"row_cb_sel": row_checkbox_selector})
+                                        extracted_orders = curr_frame.evaluate(js_extract_checked_orders, {
+                                            "row_cb_sel": row_checkbox_selector,
+                                            "table_row_sel": table_row_selector
+                                        })
                                         if extracted_orders and len(extracted_orders) > 0 and not has_exported_excel:
                                             from excel_exporter import ExcelExporter
                                             export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
@@ -972,26 +981,32 @@ class ActionHandler:
                         if not has_exported_excel:
                             try:
                                 js_extract_checked_orders = '''(args) => {
-                                    const { row_cb_sel } = args;
+                                    const { row_cb_sel, table_row_sel } = args;
                                     const orders = [];
                                     const matchedRows = [];
                                     
-                                    if (row_cb_sel && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked'))) {
-                                        document.querySelectorAll(row_cb_sel).forEach(el => matchedRows.push(el));
+                                    // 1. 若配置了特定选择器，优先精准按该选择器提取
+                                    if (row_cb_sel) {
+                                        document.querySelectorAll(row_cb_sel).forEach(el => {
+                                            if (!matchedRows.includes(el)) matchedRows.push(el);
+                                        });
                                     }
                                     
-                                    document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
-                                        const r = cb.closest('tr') || cb.closest('li');
-                                        if (r && !matchedRows.includes(r)) matchedRows.push(r);
-                                    });
-
-                                    document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
-                                        if (!matchedRows.includes(r)) matchedRows.push(r);
-                                    });
+                                    // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
+                                    if (matchedRows.length === 0) {
+                                        const containerSel = table_row_sel || '#vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                        document.querySelectorAll(containerSel).forEach(r => {
+                                            const cb = r.querySelector('input[type="checkbox"]');
+                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
+                                            if (isChecked && !matchedRows.includes(r)) {
+                                                matchedRows.push(r);
+                                            }
+                                        });
+                                    }
 
                                     matchedRows.forEach((tr, idx) => {
                                         const rowText = tr.innerText.trim().replace(/\\s+/g, ' ');
-                                        const matchOrderNo = rowText.match(/\\b\\d{15,20}\\b/);
+                                        const matchOrderNo = rowText.match(/\\b[A-Za-z0-9_-]{12,25}\\b/);
                                         orders.push({
                                              "序号": idx + 1,
                                              "提取时间": new Date().toLocaleString(),
@@ -1001,7 +1016,10 @@ class ActionHandler:
                                     });
                                     return orders;
                                 }'''
-                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, {"row_cb_sel": row_checkbox_selector})
+                                extracted_orders = target_frame.evaluate(js_extract_checked_orders, {
+                                    "row_cb_sel": row_checkbox_selector,
+                                    "table_row_sel": table_row_selector
+                                })
                                 if extracted_orders and len(extracted_orders) > 0:
                                     from excel_exporter import ExcelExporter
                                     export_filename, export_url = ExcelExporter.generate_excel(f"{scenario_name}_执行记录", extracted_orders)
