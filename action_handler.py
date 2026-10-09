@@ -705,16 +705,25 @@ class ActionHandler:
                                         const { row_cb_sel, table_row_sel } = args;
                                         let count = 0;
                                         
-                                        // 1. 若配置了特定选择器，先检测是否直接选中的就是激活行 (如 li.active, .is-checked 等)
+                                        // 1. 若指定了 row_checkbox_selector
                                         if (row_cb_sel) {
-                                            const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
-                                            if (directEls.length > 0 && (row_cb_sel.includes('.active') || row_cb_sel.includes('.is-checked') || row_cb_sel.includes(':checked'))) {
+                                            const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => {
+                                                if (el.offsetWidth === 0 && el.offsetHeight === 0 && !el.checked) return false;
+                                                // 如果是 checkbox，必须处于 checked 状态
+                                                if (el.tagName === 'INPUT' && el.type === 'checkbox') return el.checked;
+                                                return true;
+                                            });
+                                            if (directEls.length > 0) {
                                                 return directEls.length;
                                             }
                                         }
 
-                                        // 2. 统计可见并处于 checked 状态的 input[type=checkbox]
-                                        const checkedInputs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => el.offsetWidth > 0 || el.checked);
+                                        // 2. 统计可见并处于 checked 状态的 input[type=checkbox] (过滤掉全局设置/开关等隐藏项)
+                                        const checkedInputs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => {
+                                            const inTable = el.closest('table, tbody, ul, #vue-list-body, #orderlistLi');
+                                            const notSwitch = !el.name.includes('settingItem');
+                                            return inTable && notSwitch && (el.offsetWidth > 0 || el.checked);
+                                        });
                                         if (checkedInputs.length > 0) {
                                             return checkedInputs.length;
                                         }
