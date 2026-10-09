@@ -624,7 +624,7 @@ class ActionHandler:
 
                             return None
 
-                        logger.info(f"网页批量自动化：正在执行步骤 {idx}/{len(steps)} -> 动作: [{act_kind}], 选择器: [{selector}]")
+                        logger.info(f"网页批量自动化：正在执行步骤 {idx}/{len(steps)} -> 动作: [{act_kind}], 选择器: [{selector}], 值: [{value}]")
                         
                         curr_frame = find_element_frame(selector) if selector else get_active_target_frame()
                         if curr_frame:
@@ -638,28 +638,37 @@ class ActionHandler:
                                 chunk_logs.append(f"批次{chunk_idx}: 步骤{idx}元素[{selector}]未找到已终止")
                                 chunk_skipped_or_failed = True
                                 break
-                            try:
-                                curr_frame.focus(selector)
-                            except Exception:
-                                pass
-                            curr_frame.fill(selector, value)
-                            # 强制派发 input, change, blur, keyup, keydown 事件，确保马帮前端 Vue/jQuery 响应式数据全面更新
+                            
+                            # 优先直接在当前可见的匹配元素上输入并触发全部原生及jQuery事件
                             try:
                                 curr_frame.evaluate(f'''(args) => {{
                                     let sel = args.sel;
                                     let val = args.val;
-                                    let el = document.querySelector(sel);
-                                    if (el) {{
-                                        el.value = val;
-                                        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-                                        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                                        el.dispatchEvent(new Event('keydown', {{ bubbles: true }}));
-                                        el.dispatchEvent(new Event('keyup', {{ bubbles: true }}));
-                                        el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+                                    let els = Array.from(document.querySelectorAll(sel));
+                                    let visibleEl = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0 && window.getComputedStyle(e).display !== 'none') || els[0];
+                                    if (visibleEl) {{
+                                        visibleEl.focus();
+                                        visibleEl.value = val;
+                                        visibleEl.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                                        visibleEl.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                                        visibleEl.dispatchEvent(new Event('keydown', {{ bubbles: true }}));
+                                        visibleEl.dispatchEvent(new Event('keyup', {{ bubbles: true }}));
+                                        visibleEl.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+                                        if (window.$) {{
+                                            $(visibleEl).val(val).trigger('input').trigger('change').trigger('keyup').trigger('blur');
+                                        }}
                                     }}
                                 }}''', {"sel": selector, "val": value})
                             except Exception:
                                 pass
+
+                            try:
+                                inp_loc = curr_frame.locator(selector)
+                                if inp_loc.count() == 1:
+                                    inp_loc.fill(value, timeout=2000)
+                            except Exception:
+                                pass
+
                             logger.info(f"网页批量自动化：步骤{idx}(输入)完成，已写入 {len(value)} 个字符并派发全套 DOM 事件")
 
                         elif act_kind in ("click", "check_all"):
@@ -696,7 +705,14 @@ class ActionHandler:
                                 try:
                                     # 精准匹配真实单据主行（排除折叠详情子行 tr.content）
                                     effective_row_sel = table_row_selector if table_row_selector else 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li'
-                                    actual_rows_count = curr_frame.locator(effective_row_sel).count()
+                                    actual_rows_count = curr_frame.evaluate(f'''(sel) => {{
+                                        let els = Array.from(document.querySelectorAll(sel));
+                                        return els.filter(r => {{
+                                            if (r.closest('thead') || r.querySelector('th')) return false;
+                                            if (r.classList.contains('content')) return false;
+                                            return r.offsetWidth > 0 && r.offsetHeight > 0 && window.getComputedStyle(r).display !== 'none';
+                                        }}).length;
+                                    }}''', effective_row_sel)
                                     if actual_rows_count == 0:
                                         actual_rows_count = curr_frame.locator(f"{row_checkbox_selector}:visible").count()
                                 except Exception:
@@ -706,8 +722,8 @@ class ActionHandler:
                                     js_count_checked = '''(args) => {
                                         const { row_cb_sel, table_row_sel } = args;
                                         
-                                        // 1. 若用户明确配置了 row_checkbox_selector
-                                        if (row_cb_sel) {
+                                        // 1. 若用户明确配置了具体的 row_checkbox_selector (非默认混合值)
+                                        if (row_cb_sel && !row_cb_sel.includes('#vue-list-body')) {
                                             const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => {
                                                 if (el.offsetWidth === 0 && el.offsetHeight === 0 && !el.checked) return false;
                                                 if (el.tagName === 'INPUT' && el.type === 'checkbox') return el.checked;
@@ -718,13 +734,14 @@ class ActionHandler:
                                             }
                                         }
 
-                                        // 2. 精准统计单据主行 (tr.title / tr:has(input[name="item"]) / #vue-list-body > li)
-                                        // 必须有单据复选框被勾选，或者主行具有 active / is-checked 类名（排除子商品明细行 tr.content）
+                                        // 2. 精准统计当前可见单据主行 (tr.title / tr:has(input[name="item"]) / #vue-list-body > li)
+                                        // 必须有单据复选框被勾选，或者主行具有 active / is-checked 类名（排除子商品明细行 tr.content 与隐藏行）
                                         const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                         const matchedCheckedRows = [];
                                         document.querySelectorAll(containerSel).forEach(r => {
                                             if (r.closest('thead') || r.querySelector('th')) return;
                                             if (r.classList.contains('content')) return; // 排除商品详情折叠行
+                                            if (r.offsetWidth === 0 && r.offsetHeight === 0 && window.getComputedStyle(r).display === 'none') return;
                                             
                                             const cb = r.querySelector('input[type="checkbox"]');
                                             const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
@@ -833,26 +850,42 @@ class ActionHandler:
                                     break
 
                                 try:
-                                    curr_frame.click(selector, timeout=5000)
+                                    btn_loc = curr_frame.locator(selector)
+                                    if btn_loc.count() > 1:
+                                        curr_frame.evaluate(f'''(sel) => {{
+                                            let els = Array.from(document.querySelectorAll(sel));
+                                            let visibleBtn = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0 && window.getComputedStyle(e).display !== 'none');
+                                            if (visibleBtn) {{
+                                                visibleBtn.click();
+                                                if (window.$) $(visibleBtn).trigger('click');
+                                            }}
+                                        }}''', selector)
+                                    else:
+                                        curr_frame.click(selector, timeout=5000)
                                 except Exception:
                                     curr_frame.evaluate(f'''(sel) => {{
-                                        let el = document.querySelector(sel);
-                                        if (el) el.click();
+                                        let els = Array.from(document.querySelectorAll(sel));
+                                        let visibleBtn = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0) || els[0];
+                                        if (visibleBtn) {{
+                                            visibleBtn.click();
+                                            if (window.$) $(visibleBtn).trigger('click');
+                                        }}
                                     }}''', selector)
                                 
-                                # 提取并导出页面上实际被勾选的表格记录数据（便于无数据源/网页自动化审计导出）
-                                # 排除点击搜索按钮时的触发导出，避免在筛选阶段提前导出未执行的勾选记录
-                                if not is_search_btn:
+                                # 排除点击搜索按钮、输入框、或弹窗内确定按钮时的提前导出，只在执行业务动作后导出
+                                is_modal_or_search = is_search_btn or any(k in selector.lower() for k in ("modal", "search", "btn-primary", "textarea", "searchin"))
+                                if not is_modal_or_search:
                                     try:
                                         js_extract_checked_orders = '''(args) => {
                                             const { row_cb_sel, table_row_sel } = args;
                                             const orders = [];
                                             const matchedRows = [];
                                             
-                                            // 1. 若配置了特定选择器，优先精准按该选择器提取
-                                            if (row_cb_sel) {
+                                            // 1. 若配置了特定选择器且不是默认混合值，优先精准按该选择器提取
+                                            if (row_cb_sel && !row_cb_sel.includes('#vue-list-body')) {
                                                 document.querySelectorAll(row_cb_sel).forEach(el => {
-                                                    if (!matchedRows.includes(el)) matchedRows.push(el);
+                                                    const r = el.closest('tr') || el.closest('li') || el;
+                                                    if (!matchedRows.includes(r)) matchedRows.push(r);
                                                 });
                                             }
                                             
@@ -862,6 +895,7 @@ class ActionHandler:
                                                 document.querySelectorAll(containerSel).forEach(r => {
                                                     if (r.closest('thead') || r.querySelector('th')) return;
                                                     if (r.classList.contains('content')) return;
+                                                    if (r.offsetWidth === 0 && r.offsetHeight === 0 && window.getComputedStyle(r).display === 'none') return;
                                                     const cb = r.querySelector('input[type="checkbox"]');
                                                     if (cb && cb.value === 'all') return;
                                                     const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
@@ -902,20 +936,29 @@ class ActionHandler:
                                 if is_search_btn:
                                     logger.info(f"网页批量自动化：点击确认搜索按钮 [{selector}]，强力触发搜索并等待 Ajax 渲染...")
                                     try:
-                                        curr_frame.click(selector, timeout=3000)
+                                        # 优先使用 locator.filter 或只点击可见元素，防止同选择器匹配到未激活隐藏模态框
+                                        btn_loc = curr_frame.locator(selector)
+                                        if btn_loc.count() > 1:
+                                            # 找可见且 offsetWidth>0 的那个
+                                            curr_frame.evaluate(f'''(sel) => {{
+                                                let els = Array.from(document.querySelectorAll(sel));
+                                                let visibleBtn = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0 && window.getComputedStyle(e).display !== 'none');
+                                                if (visibleBtn) {{
+                                                    visibleBtn.click();
+                                                    if (window.$) $(visibleBtn).trigger('click');
+                                                }}
+                                            }}''', selector)
+                                        else:
+                                            btn_loc.click(timeout=3000)
                                     except Exception:
-                                        pass
-                                    # 强力触发 JS/jQuery 点击，但不使用原生 submit 破坏 Ajax 加载
-                                    try:
                                         curr_frame.evaluate(f'''(sel) => {{
-                                            let el = document.querySelector(sel);
-                                            if (el) el.click();
-                                            if (window.$) {{
-                                                $(sel).trigger('click');
+                                            let els = Array.from(document.querySelectorAll(sel));
+                                            let visibleBtn = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0) || els[0];
+                                            if (visibleBtn) {{
+                                                visibleBtn.click();
+                                                if (window.$) $(visibleBtn).trigger('click');
                                             }}
                                         }}''', selector)
-                                    except Exception:
-                                        pass
                                     page.wait_for_timeout(4000)
                                 else:
                                     page.wait_for_timeout(2000)
@@ -935,10 +978,8 @@ class ActionHandler:
                                 chunk_skipped_or_failed = True
                                 break
 
+                            # 强力触发双击：先调用 JS/jQuery trigger('dblclick')，再执行 Playwright dblclick，确保100%唤出模态框
                             try:
-                                curr_frame.dblclick(selector, timeout=5000)
-                            except Exception:
-                                # 若原生 dblclick 拦截或失败，使用精准派发事件 & click 补救触发弹窗
                                 curr_frame.evaluate(f'''(sel) => {{
                                     let els = Array.from(document.querySelectorAll(sel));
                                     let el = els.find(e => e.offsetWidth > 0 && e.offsetHeight > 0) || els[0];
@@ -950,6 +991,14 @@ class ActionHandler:
                                         }}
                                     }}
                                 }}''', selector)
+                            except Exception:
+                                pass
+                            
+                            try:
+                                curr_frame.dblclick(selector, timeout=3000)
+                            except Exception:
+                                pass
+                            
                             page.wait_for_timeout(2000)
                         elif act_kind in ("select", "select_option"):
                             if not curr_frame:
