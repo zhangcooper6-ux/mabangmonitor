@@ -694,7 +694,9 @@ class ActionHandler:
 
                                 # 点击全选后，精准统计页面实际行数与已勾选复选框/激活行数量
                                 try:
-                                    actual_rows_count = curr_frame.locator(table_row_selector).count()
+                                    # 精准匹配真实单据主行（排除折叠详情子行 tr.content）
+                                    effective_row_sel = table_row_selector if table_row_selector else 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li'
+                                    actual_rows_count = curr_frame.locator(effective_row_sel).count()
                                     if actual_rows_count == 0:
                                         actual_rows_count = curr_frame.locator(f"{row_checkbox_selector}:visible").count()
                                 except Exception:
@@ -716,16 +718,16 @@ class ActionHandler:
                                             }
                                         }
 
-                                        // 2. 精准统计数据行容器内处于勾选/激活状态的单据行 (如 table tbody tr, #vue-list-body > li 等)
-                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                        // 2. 精准统计单据主行 (tr.title / tr:has(input[name="item"]) / #vue-list-body > li)
+                                        // 必须有单据复选框被勾选，或者主行具有 active / is-checked 类名（排除子商品明细行 tr.content）
+                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                         const matchedCheckedRows = [];
                                         document.querySelectorAll(containerSel).forEach(r => {
-                                            // 排除表头行或非数据行
                                             if (r.closest('thead') || r.querySelector('th')) return;
+                                            if (r.classList.contains('content')) return; // 排除商品详情折叠行
                                             
                                             const cb = r.querySelector('input[type="checkbox"]');
-                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
-                                            // 过滤掉 value 为 'all' 的全选复选框
+                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
                                             if (cb && cb.value === 'all') return;
                                             
                                             if (isChecked && !matchedCheckedRows.includes(r)) {
@@ -736,10 +738,10 @@ class ActionHandler:
                                             return matchedCheckedRows.length;
                                         }
 
-                                        // 3. 兜底仅统计业务单据复选框 (name 为 item, orderId, orderIds 等，排除打印配置 printfield、field 等)
+                                        // 3. 兜底仅统计业务主单据复选框 (name="item" 或 name="orderId[]")
                                         const checkedOrderCbs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => {
                                             const name = el.name || '';
-                                            const isOrderCb = name === 'item' || name.startsWith('order') || name.startsWith('Order') || name.includes('Id');
+                                            const isOrderCb = name === 'item' || name.startsWith('order') || name.startsWith('Order');
                                             return isOrderCb && el.value !== 'all' && (el.offsetWidth > 0 || el.checked);
                                         });
                                         if (checkedOrderCbs.length > 0) {
@@ -854,14 +856,15 @@ class ActionHandler:
                                                 });
                                             }
                                             
-                                            // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
+                                            // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据主行
                                             if (matchedRows.length === 0) {
-                                                const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                                const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                                 document.querySelectorAll(containerSel).forEach(r => {
                                                     if (r.closest('thead') || r.querySelector('th')) return;
+                                                    if (r.classList.contains('content')) return;
                                                     const cb = r.querySelector('input[type="checkbox"]');
                                                     if (cb && cb.value === 'all') return;
-                                                    const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
+                                                    const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
                                                     if (isChecked && !matchedRows.includes(r)) {
                                                         matchedRows.push(r);
                                                     }
@@ -1006,14 +1009,15 @@ class ActionHandler:
                                         });
                                     }
                                     
-                                    // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
+                                    // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据主行
                                     if (matchedRows.length === 0) {
-                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                         document.querySelectorAll(containerSel).forEach(r => {
                                             if (r.closest('thead') || r.querySelector('th')) return;
+                                            if (r.classList.contains('content')) return;
                                             const cb = r.querySelector('input[type="checkbox"]');
                                             if (cb && cb.value === 'all') return;
-                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
+                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
                                             if (isChecked && !matchedRows.includes(r)) {
                                                 matchedRows.push(r);
                                             }
