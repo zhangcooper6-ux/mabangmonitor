@@ -703,13 +703,11 @@ class ActionHandler:
                                 try:
                                     js_count_checked = '''(args) => {
                                         const { row_cb_sel, table_row_sel } = args;
-                                        let count = 0;
                                         
-                                        // 1. 若指定了 row_checkbox_selector
+                                        // 1. 若用户明确配置了 row_checkbox_selector
                                         if (row_cb_sel) {
                                             const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => {
                                                 if (el.offsetWidth === 0 && el.offsetHeight === 0 && !el.checked) return false;
-                                                // 如果是 checkbox，必须处于 checked 状态
                                                 if (el.tagName === 'INPUT' && el.type === 'checkbox') return el.checked;
                                                 return true;
                                             });
@@ -718,20 +716,34 @@ class ActionHandler:
                                             }
                                         }
 
-                                        // 2. 统计可见并处于 checked 状态的 input[type=checkbox] (过滤掉全局设置/开关等隐藏项)
-                                        const checkedInputs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => {
-                                            const inTable = el.closest('table, tbody, ul, #vue-list-body, #orderlistLi');
-                                            const notSwitch = !el.name.includes('settingItem');
-                                            return inTable && notSwitch && (el.offsetWidth > 0 || el.checked);
+                                        // 2. 精准统计数据行容器内处于勾选/激活状态的单据行 (如 table tbody tr, #vue-list-body > li 等)
+                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                        const matchedCheckedRows = [];
+                                        document.querySelectorAll(containerSel).forEach(r => {
+                                            // 排除表头行或非数据行
+                                            if (r.closest('thead') || r.querySelector('th')) return;
+                                            
+                                            const cb = r.querySelector('input[type="checkbox"]');
+                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
+                                            // 过滤掉 value 为 'all' 的全选复选框
+                                            if (cb && cb.value === 'all') return;
+                                            
+                                            if (isChecked && !matchedCheckedRows.includes(r)) {
+                                                matchedCheckedRows.push(r);
+                                            }
                                         });
-                                        if (checkedInputs.length > 0) {
-                                            return checkedInputs.length;
+                                        if (matchedCheckedRows.length > 0) {
+                                            return matchedCheckedRows.length;
                                         }
 
-                                        // 3. 统计带有 active / is-checked / selected 等类名的列表行或表格行
-                                        const activeRows = Array.from(document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected, li.active, .el-table__row.current-row')).filter(el => el.offsetWidth > 0 && el.offsetHeight > 0);
-                                        if (activeRows.length > 0) {
-                                            return activeRows.length;
+                                        // 3. 兜底仅统计业务单据复选框 (name 为 item, orderId, orderIds 等，排除打印配置 printfield、field 等)
+                                        const checkedOrderCbs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => {
+                                            const name = el.name || '';
+                                            const isOrderCb = name === 'item' || name.startsWith('order') || name.startsWith('Order') || name.includes('Id');
+                                            return isOrderCb && el.value !== 'all' && (el.offsetWidth > 0 || el.checked);
+                                        });
+                                        if (checkedOrderCbs.length > 0) {
+                                            return checkedOrderCbs.length;
                                         }
 
                                         return 0;
@@ -844,10 +856,12 @@ class ActionHandler:
                                             
                                             // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
                                             if (matchedRows.length === 0) {
-                                                const containerSel = table_row_sel || '#vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                                const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
                                                 document.querySelectorAll(containerSel).forEach(r => {
+                                                    if (r.closest('thead') || r.querySelector('th')) return;
                                                     const cb = r.querySelector('input[type="checkbox"]');
-                                                    const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
+                                                    if (cb && cb.value === 'all') return;
+                                                    const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
                                                     if (isChecked && !matchedRows.includes(r)) {
                                                         matchedRows.push(r);
                                                     }
@@ -994,10 +1008,12 @@ class ActionHandler:
                                     
                                     // 2. 仅提取数据容器(table_row_selector / vue-list-body / tbody)内被选中的真正单据行
                                     if (matchedRows.length === 0) {
-                                        const containerSel = table_row_sel || '#vue-list-body > li, #orderlistLi ul li, tbody tr';
+                                        const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li, tbody tr';
                                         document.querySelectorAll(containerSel).forEach(r => {
+                                            if (r.closest('thead') || r.querySelector('th')) return;
                                             const cb = r.querySelector('input[type="checkbox"]');
-                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
+                                            if (cb && cb.value === 'all') return;
+                                            const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked') || r.classList.contains('selected');
                                             if (isChecked && !matchedRows.includes(r)) {
                                                 matchedRows.push(r);
                                             }
