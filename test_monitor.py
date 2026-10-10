@@ -29,7 +29,7 @@ class TestOrderMonitor(unittest.TestCase):
             "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_WEBHOOK_TOKEN",
             "template": "Hello {order_sn}"
         }
-        res = ActionHandler.execute(action, {"order_sn": "1001"})
+        res = ActionHandler.execute(action, {"order_sn": "1001"}, "test_sc", "1001")
         self.assertFalse(res)
 
 if __name__ == "__main__":

@@ -561,14 +561,7 @@ class ActionHandler:
                     check_all_selector = (action_cfg.get("check_all_selector") or "").strip() or "input[type='checkbox'].check-all, .table-header input[type='checkbox']"
                     row_checkbox_selector = (action_cfg.get("row_checkbox_selector") or "").strip()
                     # 默认只统计包含 checkbox 的真正订单行 (避免马帮等 ERP 拆分商品明细导致 1 条订单占 2 个 <tr> 算成双倍行数)
-                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip() or "tbody tr:has(input[type='checkbox']), tbody tr, #vue-list-body > li, #orderlistLi ul li"
-
-                    # 智能根据 table_row_selector 推导 row_checkbox_selector 默认值
-                    if not row_checkbox_selector:
-                        if "li" in table_row_selector:
-                            row_checkbox_selector = f"{table_row_selector}.active, {table_row_selector} input[type='checkbox'], tbody tr input[type='checkbox']"
-                        else:
-                            row_checkbox_selector = "tbody tr input[type='checkbox'], #vue-list-body > li.active, #orderlistLi ul li input[type='checkbox']"
+                    table_row_selector = (action_cfg.get("table_row_selector") or "").strip()
 
                     chunk_skipped_or_failed = False
                     checked_count = -1
@@ -708,12 +701,12 @@ class ActionHandler:
                                     actual_rows_count = curr_frame.evaluate(f'''(sel) => {{
                                         let els = Array.from(document.querySelectorAll(sel));
                                         return els.filter(r => {{
-                                            if (r.closest('thead') || r.querySelector('th')) return false;
+                                            if (r.tagName === 'TR' && (r.querySelector('th') || r.closest('thead'))) return false;
                                             if (r.classList.contains('content')) return false;
                                             return r.offsetWidth > 0 && r.offsetHeight > 0 && window.getComputedStyle(r).display !== 'none';
                                         }}).length;
                                     }}''', effective_row_sel)
-                                    if actual_rows_count == 0:
+                                    if actual_rows_count == 0 and row_checkbox_selector:
                                         actual_rows_count = curr_frame.locator(f"{row_checkbox_selector}:visible").count()
                                 except Exception:
                                     actual_rows_count = -1
@@ -722,8 +715,8 @@ class ActionHandler:
                                     js_count_checked = '''(args) => {
                                         const { row_cb_sel, table_row_sel } = args;
                                         
-                                        // 1. 若用户明确配置了具体的 row_checkbox_selector (非默认混合值)
-                                        if (row_cb_sel && !row_cb_sel.includes('#vue-list-body')) {
+                                        // 1. 若用户明确配置了具体的 row_checkbox_selector，优先 100% 信任并按该选择器统计
+                                        if (row_cb_sel) {
                                             const directEls = Array.from(document.querySelectorAll(row_cb_sel)).filter(el => {
                                                 if (el.offsetWidth === 0 && el.offsetHeight === 0 && !el.checked) return false;
                                                 if (el.tagName === 'INPUT' && el.type === 'checkbox') return el.checked;
@@ -739,7 +732,7 @@ class ActionHandler:
                                         const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                         const matchedCheckedRows = [];
                                         document.querySelectorAll(containerSel).forEach(r => {
-                                            if (r.closest('thead') || r.querySelector('th')) return;
+                                            if (r.tagName === 'TR' && (r.querySelector('th') || r.closest('thead'))) return;
                                             if (r.classList.contains('content')) return; // 排除商品详情折叠行
                                             if (r.offsetWidth === 0 && r.offsetHeight === 0 && window.getComputedStyle(r).display === 'none') return;
                                             
@@ -755,11 +748,13 @@ class ActionHandler:
                                             return matchedCheckedRows.length;
                                         }
 
-                                        // 3. 兜底仅统计业务主单据复选框 (name="item" 或 name="orderId[]")
+                                        // 3. 兜底仅统计位于列表容器内部的业务主单据复选框 (严格限定在列表容器内，排除外部筛选选项如 Order.shops[]、order_isNewOrder[])
                                         const checkedOrderCbs = Array.from(document.querySelectorAll('input[type="checkbox"]:checked')).filter(el => {
+                                            const inContainer = el.closest('#vue-list-body, #orderlistLi, tbody, .table-body, #orderlist');
+                                            if (!inContainer) return false;
                                             const name = el.name || '';
-                                            const isOrderCb = name === 'item' || name.startsWith('order') || name.startsWith('Order');
-                                            return isOrderCb && el.value !== 'all' && (el.offsetWidth > 0 || el.checked);
+                                            const isOrderCb = name === 'item' || name.startsWith('orderId') || name.startsWith('OrderId') || el.classList.contains('orderCheck');
+                                            return isOrderCb && el.value !== 'all';
                                         });
                                         if (checkedOrderCbs.length > 0) {
                                             return checkedOrderCbs.length;
@@ -815,8 +810,11 @@ class ActionHandler:
                                             }
                                             
                                             document.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
-                                                const r = cb.closest('tr') || cb.closest('li');
-                                                if (r && !matchedRows.includes(r)) matchedRows.push(r);
+                                                const inContainer = cb.closest('#vue-list-body, #orderlistLi, tbody, .table-body, #orderlist');
+                                                if (inContainer && cb.value !== 'all') {
+                                                    const r = cb.closest('tr') || cb.closest('li');
+                                                    if (r && !matchedRows.includes(r)) matchedRows.push(r);
+                                                }
                                             });
 
                                             document.querySelectorAll('#vue-list-body > li.active, #orderlistLi ul li.active, tr.active, tbody tr.is-selected').forEach(r => {
@@ -881,8 +879,8 @@ class ActionHandler:
                                             const orders = [];
                                             const matchedRows = [];
                                             
-                                            // 1. 若配置了特定选择器且不是默认混合值，优先精准按该选择器提取
-                                            if (row_cb_sel && !row_cb_sel.includes('#vue-list-body')) {
+                                            // 1. 若配置了特定选择器，优先精准按该选择器提取
+                                            if (row_cb_sel) {
                                                 document.querySelectorAll(row_cb_sel).forEach(el => {
                                                     const r = el.closest('tr') || el.closest('li') || el;
                                                     if (!matchedRows.includes(r)) matchedRows.push(r);
@@ -893,7 +891,7 @@ class ActionHandler:
                                             if (matchedRows.length === 0) {
                                                 const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                                 document.querySelectorAll(containerSel).forEach(r => {
-                                                    if (r.closest('thead') || r.querySelector('th')) return;
+                                                    if (r.tagName === 'TR' && (r.querySelector('th') || r.closest('thead'))) return;
                                                     if (r.classList.contains('content')) return;
                                                     if (r.offsetWidth === 0 && r.offsetHeight === 0 && window.getComputedStyle(r).display === 'none') return;
                                                     const cb = r.querySelector('input[type="checkbox"]');
@@ -1062,8 +1060,9 @@ class ActionHandler:
                                     if (matchedRows.length === 0) {
                                         const containerSel = table_row_sel || 'tbody tr.title, tbody tr:has(input[name="item"]), #vue-list-body > li, #orderlistLi ul li';
                                         document.querySelectorAll(containerSel).forEach(r => {
-                                            if (r.closest('thead') || r.querySelector('th')) return;
+                                            if (r.tagName === 'TR' && (r.querySelector('th') || r.closest('thead'))) return;
                                             if (r.classList.contains('content')) return;
+                                            if (r.offsetWidth === 0 && r.offsetHeight === 0 && window.getComputedStyle(r).display === 'none') return;
                                             const cb = r.querySelector('input[type="checkbox"]');
                                             if (cb && cb.value === 'all') return;
                                             const isChecked = (cb && cb.checked) || r.classList.contains('active') || r.classList.contains('is-checked');
