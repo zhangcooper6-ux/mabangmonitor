@@ -71,6 +71,26 @@ class ActionHandler:
         return ""
 
     @staticmethod
+    def extract_shop_key_and_value(row_data: Dict[str, Any]) -> Tuple[str, str]:
+        """提取数据行中实际命中的键名（如'映射'、'店铺'、'仓库'等）及对应的值，便于前端精准展示标签"""
+        if not row_data:
+            return "店铺", ""
+        candidate_keys = (
+            "映射", "店铺", "warehouseName", "warehouse_name", 
+            "店铺名称", "shopName", "shop_name", "发货仓", "仓库名称", "主体"
+        )
+        for k in candidate_keys:
+            val = row_data.get(k)
+            if val is not None and str(val).strip():
+                label = k
+                if k in ("warehouseName", "warehouse_name"):
+                    label = "仓库"
+                elif k in ("shopName", "shop_name", "店铺名称"):
+                    label = "店铺"
+                return label, str(val).strip()
+        return "店铺", ""
+
+    @staticmethod
     def get_server_base_url() -> str:
         try:
             conn = get_db()
@@ -150,16 +170,22 @@ class ActionHandler:
                 preview_text += f"{idx}. SKU: `{sku_val}` | 仓库: {wh_val} | 可用库存: <font color='red'>**{qty_val}**</font>\n"
             else:
                 ord_id = r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]
-                shp = ActionHandler.extract_shop_name(r)
-                preview_text += f"{idx}. 订单号: `{ord_id}` | 店铺: {shp}\n"
+                lbl, shp = ActionHandler.extract_shop_key_and_value(r)
+                preview_text += f"{idx}. 订单号: `{ord_id}` | {lbl}: {shp}\n"
         if total_count > preview_limit:
             preview_text += f"…… (共 {total_count} 条，完整明细见导出的 Excel 文件)\n"
 
-        # 4. 店铺与责任人分布说明
+        # 4. 店铺/映射与责任人分布说明
+        primary_label = "店铺"
+        if unique_rows:
+            primary_label, _ = ActionHandler.extract_shop_key_and_value(unique_rows[0])
+            if primary_label not in ("店铺", "仓库", "映射"):
+                primary_label = "店铺/映射"
+
         shop_lines = [f"• {s}: {u}" for s, u in list(shops_summary.items())[:8]]
         shop_str = "\n".join(shop_lines)
         if len(shops_summary) > 8:
-            shop_str += f"\n…… 等共 {len(shops_summary)} 个店铺"
+            shop_str += f"\n…… 等共 {len(shops_summary)} 个{primary_label}"
 
         # 5. 组装艾特人员
         at_str = ""
@@ -171,7 +197,7 @@ class ActionHandler:
 
         content_md = f"**告警场景**：{scenario_name}\n" \
                      f"**本次新增异常单量**：<font color='red'>**{total_count}**</font> 条\n\n" \
-                     f"**涉及店铺及责任人**：\n{shop_str}\n\n" \
+                     f"**涉及{primary_label}及责任人**：\n{shop_str}\n\n" \
                      f"**订单抽查预览**：\n{preview_text}"
 
         if at_str:
