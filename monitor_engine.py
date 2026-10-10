@@ -452,7 +452,7 @@ class OrderMonitorEngine:
                 # 该订单所有 Action 执行成功，标记防重（若为动态水位锁或无数据源纯脚本场景则跳过全局 json 防重文件记录）
                 if all_success:
                     if (not is_stock_scenario or dedup_mode == "standard") and dedup_mode != "none" and data_source != "none":
-                        shop_name = str(row.get("店铺") or row.get("warehouseName") or row.get("warehouse_name") or row.get("店铺名称") or row.get("shopName") or "")
+                        shop_name = ActionHandler.extract_shop_name(row)
                         user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
                         order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
                         self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
@@ -508,7 +508,7 @@ class OrderMonitorEngine:
 
                 if is_final_success:
                     if (not is_stock_scenario or dedup_mode == "standard") and dedup_mode != "none" and data_source != "none":
-                        shop_name = str(row.get("店铺") or row.get("warehouseName") or row.get("warehouse_name") or row.get("店铺名称") or row.get("shopName") or "")
+                        shop_name = ActionHandler.extract_shop_name(row)
                         user_name = ActionHandler.get_shop_user_mapping(shop_name).get("user_name", "") if shop_name else ""
                         order_created_at = str(row.get("创建时间") or row.get("createDate") or row.get("create_time") or row.get("paidTime") or "")
                         self.dedup_manager.mark_processed(name, order_key, shop_name=shop_name, user_name=user_name, created_at=order_created_at)
