@@ -92,7 +92,7 @@ class ActionHandler:
         shops_summary = {}
         at_users = set()
         for r in unique_rows:
-            shop_name = str(r.get("warehouseName") or r.get("warehouse_name") or r.get("店铺名称") or r.get("shopName") or "未知")
+            shop_name = str(r.get("店铺") or r.get("warehouseName") or r.get("warehouse_name") or r.get("店铺名称") or r.get("shopName") or "未知")
             if shop_name not in shops_summary:
                 m = ActionHandler.get_shop_user_mapping(shop_name)
                 shops_summary[shop_name] = m.get("user_name", "未绑定")
@@ -135,7 +135,7 @@ class ActionHandler:
                 preview_text += f"{idx}. SKU: `{sku_val}` | 仓库: {wh_val} | 可用库存: <font color='red'>**{qty_val}**</font>\n"
             else:
                 ord_id = r.get("订单号") or r.get("platformOrderId") or r.get("order_sn") or list(r.values())[0]
-                shp = r.get("店铺名称") or r.get("shopName") or ""
+                shp = r.get("店铺") or r.get("店铺名称") or r.get("shopName") or ""
                 preview_text += f"{idx}. 订单号: `{ord_id}` | 店铺: {shp}\n"
         if total_count > preview_limit:
             preview_text += f"…… (共 {total_count} 条，完整明细见导出的 Excel 文件)\n"
@@ -252,7 +252,7 @@ class ActionHandler:
         template_str = action_cfg.get("template", "")
 
         # 动态绑定店铺/仓库与责任人信息
-        shop_name = row_data.get("warehouseName") or row_data.get("warehouse_name") or row_data.get("店铺名称") or row_data.get("shopName") or ""
+        shop_name = row_data.get("店铺") or row_data.get("warehouseName") or row_data.get("warehouse_name") or row_data.get("店铺名称") or row_data.get("shopName") or ""
         mapping = ActionHandler.get_shop_user_mapping(str(shop_name))
 
         user_id = mapping.get("feishu_user_id", "")
